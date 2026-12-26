@@ -17,7 +17,7 @@ func TestRun(t *testing.T) {
 		}
 		return f
 	}
-	write("go.mod", "module example.com/p\n\ngo 1.26\n")
+	write("go.mod", "module example.com/p\n\ngo 1.27\n")
 	write("p.go", `package p
 
 func Max(a, b int) int {

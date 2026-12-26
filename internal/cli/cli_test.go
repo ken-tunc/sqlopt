@@ -60,7 +60,7 @@ const config = `{"schema": "schema.sql", "queries": "sql", "out": "gen", "packag
 func project(t *testing.T, files map[string]string) string {
 	t.Helper()
 	all := map[string]string{
-		"go.mod":      "module example.com/app\n\ngo 1.26\n",
+		"go.mod":      "module example.com/app\n\ngo 1.27\n",
 		"schema.sql":  "ok",
 		"sqlopt.json": config + "}",
 		"sql/a.sql":   "-- name: ByID :many\nSELECT id FROM docs WHERE id = :id\n",
@@ -230,7 +230,7 @@ func TestLint(t *testing.T) {
 		"sqlopt.json": config + `, "allow_dirs": ["testdb"], "allow_imports": ["example.com/orm/ok"]}`,
 		"go.mod": `module example.com/app
 
-go 1.26
+go 1.27
 
 require (
 	example.com/fake v0.0.0
@@ -329,7 +329,7 @@ replace (
 		t.Error("before the code is generated: ", errs)
 	}
 	os.Rename(filepath.Join(dir, "../gone"), filepath.Join(dir, "gen"))
-	put(t, dir, "go.work", "go 1.26\n\nuse (\n\t.\n\t./third/uuid\n)\n")
+	put(t, dir, "go.work", "go 1.27\n\nuse (\n\t.\n\t./third/uuid\n)\n")
 	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
 		t.Error("in a workspace: ", errs)
 	}
