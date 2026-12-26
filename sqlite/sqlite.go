@@ -174,15 +174,16 @@ func (s *session) Tables(_ context.Context, sql string, _ []schema.Type) ([]stri
 
 // definesCTE reports whether sql has a CTE called name, which is in small letters:
 // name AS (...) or name (columns) AS (...). Another use of the word, such as
-// a column that is called like a trigger, does not count.
+// a column that is called like a trigger, does not count, and neither does
+// a window: WINDOW name AS (ORDER BY ...).
 func definesCTE(sql, name string) bool {
-	const columns = `\(.*?\)\s*`
+	const columns = `\((?:[^()"'\x60\[]|"[^"]*"|'[^']*'|\x60[^\x60]*\x60|\[[^\]]*\])*\)\s*`
 	quoted := func(open, end string) string {
 		return regexp.QuoteMeta(open + strings.ReplaceAll(name, end, end+end) + end)
 	}
 	def := regexp.MustCompile(`(?s)(?:(?:^|[^\pL\pN_$])` + regexp.QuoteMeta(name) + `(?:\s+|\s*` + columns + `)` +
 		`|(?:` + quoted(`"`, `"`) + "|" + quoted("`", "`") + `|` + regexp.QuoteMeta("["+name+"]") + `)\s*(?:` + columns + `)?)` +
-		`as\s*(?:not\s+)?(?:materialized\s*)?\(`)
+		`as\s*(?:not\s+)?(?:materialized\s*)?\(\s*(?:select|with|values)(?:$|[^\pL\pN_$])`)
 	return def.MatchString(strings.ToLower(sql))
 }
 

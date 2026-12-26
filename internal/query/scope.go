@@ -184,6 +184,8 @@ var (
 	beforeOperand = set("select", "distinct", "where", "having", "by", "on", "set", "returning",
 		"and", "or", "not", "when", "then", "else", "case", "between", "in", "is", "escape")
 	likeWords = set("like", "glob", "match", "regexp") // SQLite allows them as names too
+	// operandNames are those of beforeOperand that can be columns: ON a = by LIMIT 1.
+	operandNames = set("by", "set", "escape", "between")
 )
 
 // startsOperand reports whether an expression or a name has to start at token i. SQLite
@@ -195,6 +197,9 @@ func (c *compiler) startsOperand(i int) bool {
 			op--
 		}
 		return !c.startsOperand(op)
+	}
+	if operandNames[c.keyword(i-1)] && c.startsOperand(i-1) { // the word before is a column
+		return false
 	}
 	return c.distinctFrom(i-1) || c.toks[i-1].kind == tOp || c.punct(i-1, "(") || c.punct(i-1, ",") || beforeOperand[c.keyword(i-1)]
 }

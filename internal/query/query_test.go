@@ -692,9 +692,14 @@ func TestExplicit(t *testing.T) {
 
 func TestGrouped(t *testing.T) {
 	for in, want := range map[string]string{
-		"SELECT 1 FROM t JOIN u ON WHERE a": "SELECT 1 FROM t JOIN u ON)) ((WHERE ((a))", // the same
-		"SELECT 1 FROM t WHERE union":       "SELECT 1 FROM t WHERE)) ((union",           // no database accepts that
-		"SELECT 1 FROM t":                   "SELECT 1 FROM t",
+		"SELECT 1 FROM t JOIN u ON WHERE a":                                                 "SELECT 1 FROM t JOIN u ON)) ((WHERE ((a))", // the same
+		"SELECT 1 FROM t WHERE union":                                                       "SELECT 1 FROM t WHERE)) ((union",           // no database accepts that
+		"SELECT 1 FROM t":                                                                   "SELECT 1 FROM t",
+		"SELECT 1 FROM t JOIN u ON t.a = by LIMIT 1":                                        "SELECT 1 FROM t JOIN u ON ((t.a = by)) LIMIT 1",
+		"SELECT 1 FROM t JOIN u ON t.a = set LIMIT 1":                                       "SELECT 1 FROM t JOIN u ON ((t.a = set)) LIMIT 1",
+		"SELECT 1 FROM t JOIN u ON t.a = escape FOR UPDATE":                                 "SELECT 1 FROM t JOIN u ON ((t.a = escape)) FOR UPDATE",
+		"SELECT 1 FROM t WHERE t.a = between LIMIT 1":                                       "SELECT 1 FROM t WHERE ((t.a = between)) LIMIT 1",
+		"SELECT 1 FROM t WHERE a LIKE b ESCAPE offset LIMIT 1":                              "SELECT 1 FROM t WHERE ((a LIKE b ESCAPE offset)) LIMIT 1",
 		"SELECT 1 FROM t JOIN u USING (id) CROSS JOIN v NATURAL JOIN w WHERE t.b":           "SELECT 1 FROM t JOIN u USING (id) CROSS JOIN v NATURAL JOIN w WHERE ((t.b))",
 		"SELECT 1 FROM t JOIN u ON u.id = t.id AND u.b WHERE t.a = :a OR t.b ORDER BY t.id": "SELECT 1 FROM t JOIN u ON ((u.id = t.id) AND (u.b)) WHERE ((t.a = $1) OR (t.b)) ORDER BY t.id",
 		"SELECT a FROM t WHERE a IN (SELECT b FROM u WHERE c) GROUP BY a HAVING a = 1":      "SELECT a FROM t WHERE ((a IN (SELECT b FROM u WHERE ((c))))) GROUP BY a HAVING ((a = 1))",
@@ -750,6 +755,7 @@ func TestDialects(t *testing.T) {
 		{fold, "SELECT 1 FROM t JOIN u ON offset JOIN docs d ON d.x = t.x", "docs needs the condition d.org_id"},
 		{fold, "SELECT 1 FROM t JOIN docs d ON d.x = offset AND d.org_id = :org", ""},
 		{fold, "SELECT 1 FROM t, offset JOIN docs d ON d.org_id = :org LIMIT 1", ""},
+		{fold, "SELECT 1 FROM t JOIN docs d ON d.org_id = :org AND d.x = by LIMIT 1", ""},
 		{fold, "SELECT 1 FROM docs d WHERE d.x BETWEEN d.y BETWEEN 0 AND 1 AND d.org_id = :org", "docs needs the condition d.org_id"},
 		{fold, "SELECT 1 FROM docs d WHERE d.x BETWEEN d.y BETWEEN 0 AND 1 AND 1 AND d.org_id = :org", ""},
 		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x = 1 \uFEFFOR 1", "unexpected byte order mark"},

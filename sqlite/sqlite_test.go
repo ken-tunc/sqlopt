@@ -392,22 +392,30 @@ CREATE TRIGGER clean AFTER INSERT ON users BEGIN DELETE FROM log WHERE id IN (WI
 func TestHiddenNames(t *testing.T) {
 	s := open(t, `CREATE TABLE docs (id INTEGER PRIMARY KEY, org int, parent int); CREATE TABLE users (id INTEGER PRIMARY KEY, touched int);
 CREATE VIEW recent AS WITH c AS (SELECT id, org FROM docs) SELECT id, org FROM c;
-CREATE TRIGGER touched AFTER INSERT ON users BEGIN UPDATE docs SET parent = 1 WHERE id = new.id; END;`)
+CREATE VIEW plain AS SELECT id, org FROM docs;
+CREATE TRIGGER touched AFTER INSERT ON users BEGIN UPDATE docs SET parent = 1 WHERE id = new.id; END;
+CREATE TRIGGER users AFTER INSERT ON users BEGIN UPDATE docs SET parent = 2 WHERE id = new.id; END;`)
 	for _, sql := range []string{
 		"INSERT INTO users (id, touched) VALUES (:id, 1) RETURNING id",
+		"INSERT INTO users (id, touched) WITH q (x) AS (SELECT 1) SELECT x, x FROM q RETURNING id",
 		"SELECT c.id FROM recent c WHERE c.org = :org",
+		"SELECT plain.id, CAST(sum(plain.id) OVER plain AS int) AS n FROM plain WHERE plain.org = :org WINDOW plain AS (ORDER BY plain.id)",
 	} {
-		if _, err := read(s, sql, map[string]string{"docs": "org", "recent": "org"}); err != nil {
+		if _, err := read(s, sql, map[string]string{"docs": "org", "recent": "org", "plain": "org"}); err != nil {
 			t.Errorf("%s: %v", sql, err)
 		}
 	}
 	for sql, want := range map[string]bool{
-		"with c as (select 1) select 1":                       true,
-		"WITH a AS (SELECT 1), C(x, y)AS MATERIALIZED(SELECT": true,
-		"WITH \"c\"AS NOT MATERIALIZED (SELECT 1)":            true,
-		"WITH [c] (x) AS (SELECT 1)":                          true,
-		"WITH `c` AS (SELECT 1)":                              true,
-		"WITH cc AS (SELECT 1) SELECT c, 1 AS c FROM t AS c":  false,
+		"with c as (select 1) select 1":                             true,
+		"WITH a AS (SELECT 1), C(x, y)AS MATERIALIZED(SELECT":       true,
+		"WITH \"c\"AS NOT MATERIALIZED (SELECT 1)":                  true,
+		"WITH [c] (x) AS (SELECT 1)":                                true,
+		"WITH `c` AS (SELECT 1)":                                    true,
+		"WITH c (\"x)\", [y(], `z)`, ')') AS (VALUES (1, 2, 3, 4))": true,
+		"WITH c AS ( WITH d AS (SELECT 1) SELECT 1)":                true,
+		"SELECT 1 FROM t WINDOW c AS (ORDER BY a)":                  false,
+		"INSERT INTO c (a) WITH d (x) AS (SELECT 1)":                false,
+		"WITH cc AS (SELECT 1) SELECT c, 1 AS c FROM t AS c":        false,
 	} {
 		if got := definesCTE(sql, "c"); got != want {
 			t.Errorf("%s: got %v", sql, got)
