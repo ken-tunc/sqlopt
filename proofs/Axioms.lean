@@ -1,0 +1,13 @@
+import Spec
+/-! The theorems that SPEC.md relies on. CI compares the output with
+axioms.expected: a `sorry` or a new axiom fails the build. -/
+#print axioms Spec.required_holds
+#print axioms Spec.no_permission_no_row
+#print axioms Spec.fewer_le
+#print axioms Spec.forget_permission
+#print axioms Spec.forget_name
+#print axioms Spec.text_means_template
+#print axioms Spec.aliases_defined
+#print axioms Spec.picks_in_order
+#print axioms Spec.order_total
+#print axioms Spec.placeholders_ok
