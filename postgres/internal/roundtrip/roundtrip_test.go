@@ -221,6 +221,23 @@ func TestEveryType(t *testing.T) {
 	}
 }
 
+// TestNilBytes checks that nil is an empty value where NULL is not possible.
+func TestNilBytes(t *testing.T) {
+	db, err := gen.Open(ctx, testdb.New(t, "schema.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := fill[gen.Required](rand.New(rand.NewSource(3)), false)
+	a.ABytea = nil
+	if _, err := call(db.AddRequired, a).Interface().(*gen.AddRequiredQuery).One(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(db.FindRequired, a, "AJSON").Interface().(*gen.FindRequiredQuery).One(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestClockTime checks what SPEC.md says about types without a time zone.
 func TestClockTime(t *testing.T) {
 	db, err := gen.Open(ctx, testdb.New(t, "schema.sql"))

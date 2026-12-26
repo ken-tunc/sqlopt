@@ -145,6 +145,14 @@ func (s *State) SQL() (string, []any, error) {
 	return text, args, nil
 }
 
+// Bytes makes an empty value of nil, which drivers send as NULL.
+func Bytes(v []byte) []byte {
+	if v == nil {
+		return []byte{}
+	}
+	return v
+}
+
 // ErrNothingToSet is returned for an UPDATE without any SET item.
 var ErrNothingToSet = errors.New("select at least one value to set")
 

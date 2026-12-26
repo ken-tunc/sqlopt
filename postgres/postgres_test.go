@@ -116,7 +116,7 @@ func TestDescribe(t *testing.T) {
 		t.Fatal(err)
 	}
 	number, big, text := schema.Type{DB: "integer", Go: "int32"}, schema.Type{DB: "bigint", Go: "int64"}, schema.Type{DB: "text", Go: "string"}
-	want := []schema.Column{{Table: "a", Name: "id", Type: number, NotNull: true}, {Table: "a", Name: "z", Type: text, NotNull: true}, {Name: "n", Type: number}, {Table: "b", Name: "x", Type: big}}
+	want := []schema.Column{{Table: "a", Name: "id", Type: number, NotNull: true}, {Table: "a", Name: "z", From: "y", Type: text, NotNull: true}, {Name: "n", Type: number}, {Table: "b", Name: "x", Type: big}}
 	if fmt.Sprint(d.Columns) != fmt.Sprint(want) || fmt.Sprint(d.Params) != fmt.Sprint([]schema.Type{number, big}) {
 		t.Errorf("%+v", d)
 	}
@@ -136,6 +136,59 @@ func TestDescribe(t *testing.T) {
 	}
 	if n := s.text(t, "SELECT count(*)::text FROM pg_prepared_statements WHERE name LIKE 'sqlopt%'"); n != "0" {
 		t.Errorf("%s statements left", n)
+	}
+}
+
+// TestDomains plans statements whose values are domains that forbid NULL.
+func TestDomains(t *testing.T) {
+	s := open(t, `CREATE DOMAIN email AS text NOT NULL; CREATE DOMAIN work AS email CHECK (VALUE IS NOT NULL);
+CREATE DOMAIN ints AS int[]; CREATE TABLE a (id int, mail email, job work, lists ints[]);`)
+	d, err := s.Describe(ctx, "INSERT INTO a (id, mail, job) VALUES ($1, $2, $3)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(d.Params); got != "[{integer int32  false} {email string  false} {work string  false}]" {
+		t.Error(got)
+	}
+	if _, err := s.Describe(ctx, "INSERT INTO a (mail) VALUES ($1) ON CONFLICT (id) DO NOTHING"); err == nil || !strings.Contains(err.Error(), "no unique or exclusion constraint") {
+		t.Error(err)
+	}
+	if c := s.cat.Column("a", "lists"); c.Type.Go != "" {
+		t.Errorf("an array of arrays is not supported, got %+v", c)
+	}
+}
+
+// TestSearchPath reads a schema the way pg_dump writes it.
+func TestSearchPath(t *testing.T) {
+	for _, set := range []string{"SELECT pg_catalog.set_config('search_path', '', false)", "SET search_path = ''"} {
+		s := open(t, set+"; CREATE TABLE public.a (id int);")
+		if _, err := s.Describe(ctx, "SELECT id FROM a"); err != nil {
+			t.Errorf("%s: %v", set, err)
+		}
+	}
+	s := open(t, "CREATE SCHEMA app; SET search_path = app; CREATE TABLE a (id int);")
+	if _, err := s.Describe(ctx, "SELECT id FROM a"); err != nil {
+		t.Errorf("a search path that was chosen is lost: %v", err)
+	}
+}
+
+// TestPartitions checks that partitions are not a way around require.
+func TestPartitions(t *testing.T) {
+	s := open(t, `CREATE TABLE ev (org int NOT NULL, id int) PARTITION BY LIST (org);
+CREATE TABLE ev_1 PARTITION OF ev FOR VALUES IN (1);
+CREATE TABLE base (id int); CREATE TABLE child (org int NOT NULL) INHERITS (base);`)
+	for _, c := range []struct{ sql, table, want string }{
+		{"SELECT id FROM ev_1", "ev", "ev_1 shows rows of ev,"},
+		{"SELECT id FROM base", "child", "base shows rows of child,"},
+		{"SELECT id FROM ev WHERE org = :org", "ev", ""},
+	} {
+		_, err := read(t, s, c.sql, map[string]string{c.table: "org"})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", c.sql, err)
+		}
+	}
+	if got := s.cat.Table("ev").Reads; fmt.Sprint(got) != "[ev_1]" {
+		t.Error(got)
 	}
 }
 
@@ -228,7 +281,7 @@ func TestQueries(t *testing.T) {
 	s := open(t, "CREATE TABLE docs (id int PRIMARY KEY, org int NOT NULL, note text);\nCREATE VIEW recent AS SELECT * FROM docs;\nCREATE TABLE users (id int NOT NULL, docs int);")
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT id FROM docs WHERE org = :org", ""},
-		{"SELECT id FROM recent WHERE org = :org", "the view recent reads docs"},
+		{"SELECT id FROM recent WHERE org = :org", "recent shows rows of docs"},
 		{"SELECT nothing FROM docs WHERE org = :org", "the database rejects the query as written"},
 		{"SELECT id FROM docs WHERE org = :org\n-- @opt A\nAND id = :id\n-- @opt B\nAND note = :note", ""},
 		{"SELECT u.id FROM users u\n-- @opt A\nJOIN docs d ON d.id = u.docs AND d.org = :org\nORDER BY\n-- @opt B\nu.docs,\nu.id", ""},

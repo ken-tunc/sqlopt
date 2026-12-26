@@ -20,6 +20,7 @@ type Type struct {
 type Column struct {
 	Table   string // "" for a computed result column
 	Name    string
+	From    string // name in Table, if a result column has another one
 	Type    Type
 	NotNull bool
 }
@@ -30,7 +31,7 @@ type Table struct {
 	Columns     []Column
 	PrimaryKey  []string
 	ForeignKeys []ForeignKey
-	Reads       []string // tables a view reads, directly or through other views
+	Reads       []string // tables whose rows it shows: those behind a view, partitions and their parents
 }
 
 // ForeignKey says that Columns hold the values of Refs in Table.

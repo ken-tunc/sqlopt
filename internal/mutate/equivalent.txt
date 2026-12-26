@@ -22,3 +22,4 @@ cli/cli.go write: literal 0o755 + 1 # permission of others, after the umask of t
 cli/cli.go write: literal 0o644 + 1 # permission of others, after the umask of the user
 cli/lint.go reachSQL: remove why[p] = "go list does not find it" # go list -e reports every package it is asked for; this is a guard
 query/facts.go operator: i >= 0 => > # a statement does not start with an operator
+query/facts.go readsCTE: r.pos >= w.hi => > # w.hi is a comma or a keyword, never a relation

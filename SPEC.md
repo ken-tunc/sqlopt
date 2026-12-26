@@ -82,8 +82,9 @@ Details that are easy to miss:
 - G7 on `INSERT ... ON CONFLICT DO UPDATE` needs a WHERE that compares the
   existing row with a `:param` or with `excluded`. The conflicting row may belong
   to another tenant.
-- G7 also rejects a view that reads a listed table, unless the view is listed
-  itself, and a listed column without a Go type of its own.
+- G7 also rejects a view that reads a listed table, and a partition or an
+  inheriting table that shares rows with one, unless it is listed itself. It
+  rejects a listed column without a Go type of its own.
 - G9 allows 4,096 combinations. A query named under `sampled` may have more.
   Then only pairs are checked: nothing, everything, every two fragments, and
   everything but one. The command says so each time.
@@ -122,7 +123,8 @@ needs real data. For each query:
   `count`, `EXISTS`, or `coalesce` with a literal at the end.
 - A value may be NULL only if it is stored in nullable columns and used nowhere
   else. Compared with a column, NULL would match nothing.
-- A nil slice is an empty array, except where the array may be NULL.
+- A nil slice is an empty array or an empty `bytea`, except where the value may be
+  NULL.
 - `numeric` is a `string`: Go has no decimal type, and a float loses digits.
 - `timestamp` and `date` have no time zone. The clock time of a `time.Time` is
   stored as it is; what comes back is in UTC.

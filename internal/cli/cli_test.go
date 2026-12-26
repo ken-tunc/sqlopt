@@ -285,6 +285,50 @@ replace (
 		}
 		os.Remove(filepath.Join(dir, c.file))
 	}
+	// The same project through a link.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, errs := sqlopt(link, "lint"); status != 0 {
+		t.Error("through a link: ", errs)
+	}
+	t.Chdir(link)
+	var out bytes.Buffer
+	if status := Main(ctx, fake{}, []string{"sqlopt-fake", "lint"}, &out, &out); status != 0 {
+		t.Error("inside a link: ", out.String())
+	}
+	// Packages whose path starts like the module, but which are not read with it.
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "go.mod", string(mod)+"\nrequire example.com/app/nested v0.0.0\n\nreplace example.com/app/nested => ./nested\n")
+	put(t, dir, "nested/go.mod", "module example.com/app/nested\n")
+	put(t, dir, "nested/deep/deep.go", "package deep\n\nimport _ \"database/sql\"\n")
+	if err := os.Symlink(filepath.Join(dir, "nested/deep"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "own/deep/deep.go", "package deep\n\nimport _ \"example.com/app/gen\"\n") // allowed, although it reaches database/sql
+	put(t, dir, "nowhere/x.go", "package nowhere\n")                                      // example.com/app/nowhere
+	put(t, dir, "a.go", imports("example.com/app", "example.com/app/own/deep"))
+	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
+		t.Error(errs)
+	}
+	for _, path := range []string{"example.com/app/nested/deep", "example.com/app/link", "example.com/app/missing", "nowhere"} {
+		put(t, dir, "a.go", imports(path))
+		if status, _, errs := sqlopt(dir, "lint"); status != 1 || !strings.Contains(errs, "import of "+path+" is not allowed") {
+			t.Errorf("%s: %d %s", path, status, errs)
+		}
+	}
+	os.Remove(filepath.Join(dir, "a.go"))
+	os.Remove(filepath.Join(dir, "link"))
+	put(t, dir, "go.mod", string(mod))
+	os.Rename(filepath.Join(dir, "gen"), filepath.Join(dir, "../gone"))
+	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
+		t.Error("before the code is generated: ", errs)
+	}
+	os.Rename(filepath.Join(dir, "../gone"), filepath.Join(dir, "gen"))
 	put(t, dir, "go.work", "go 1.26\n\nuse (\n\t.\n\t./third/uuid\n)\n")
 	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
 		t.Error("in a workspace: ", errs)

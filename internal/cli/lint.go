@@ -40,7 +40,13 @@ func lint(cfg *Config, driverModule string) error {
 		if err != nil {
 			return err
 		}
+		if real, err := filepath.EvalSymlinks(p); err == nil { // else it does not exist
+			p = real
+		}
 		skip[p] = true
+	}
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return err
 	}
 	imports, err := findImports(root, skip)
 	if err != nil {
@@ -52,7 +58,7 @@ func lint(cfg *Config, driverModule string) error {
 		switch {
 		case slices.Contains(never, im.path):
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; write the query in %s", im.at, im.path, cfg.Queries))
-		case within(im.path, module):
+		case im.path == cfg.Import || within(im.path, module) && inModule(root, strings.TrimPrefix(im.path, module)):
 		case slices.ContainsFunc(cfg.AllowImports, func(a string) bool { return within(im.path, a) }):
 		case within(im.path, driverModule):
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; it is the database driver", im.at, im.path))
@@ -75,6 +81,23 @@ func lint(cfg *Config, driverModule string) error {
 // within reports whether path is the package or module, or below it.
 func within(path, module string) bool {
 	return path == module || strings.HasPrefix(path, module+"/")
+}
+
+// inModule reports whether the package in the directory dir below root belongs
+// to the module, so that findImports has read it. Another module can have a path
+// that starts in the same way, and links are not followed.
+func inModule(root, dir string) bool {
+	p := root
+	for _, name := range strings.FieldsFunc(dir, func(r rune) bool { return r == '/' }) {
+		p = filepath.Join(p, name)
+		if e, err := os.Lstat(p); err != nil || !e.IsDir() {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(p, "go.mod")); err == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // findModule returns the directory and the path of the module around dir.

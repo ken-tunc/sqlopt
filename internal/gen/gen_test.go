@@ -209,6 +209,34 @@ func TestCompiles(t *testing.T) {
 	}
 }
 
+// TestRenamed uses the names that would mislead: a result column keeps the type
+// of the column it comes from, whatever AS calls it.
+func TestRenamed(t *testing.T) {
+	in := input(File{Name: "q.sql", Queries: results(t, "-- name: Q :many\nSELECT 1", map[string][]schema.Column{"Q": {
+		{Table: "docs", Name: "key", From: "id", Type: number, NotNull: true},
+		{Table: "docs", Name: "id", From: "size", Type: number, NotNull: true},
+	}}, nil)})
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(string(files["q_sql.go"])), " "); !strings.Contains(got, "Key DocID ID int64 }") {
+		t.Error(got)
+	}
+}
+
+// TestBytes tells nil, which means empty, from nil that means NULL.
+func TestBytes(t *testing.T) {
+	files, err := Generate(input(File{Name: "q.sql", Queries: results(t, "-- name: Q :exec\nDELETE FROM docs WHERE a = :a AND b = :b", nil,
+		map[string]check.Value{"a": {Type: data}, "b": {Type: data, Null: true}})}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(files["q_sql.go"]); !strings.Contains(got, "s.Set(0, rt.Bytes(a))\n\ts.Set(1, b)") {
+		t.Error(got)
+	}
+}
+
 func TestNoArrays(t *testing.T) {
 	in := input()
 	in.Catalog = &schema.Catalog{}

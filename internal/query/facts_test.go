@@ -93,6 +93,17 @@ func TestUses(t *testing.T) {
 		{"SELECT f(NOT DISTINCT FROM :p) FROM a", "-"},
 		{"SELECT 1 FROM a WHERE zz = :p AND b.id = :q AND s.a.id = :r", "- - -"},
 		{"SELECT 1 FROM (SELECT 1) q WHERE id = :p", "-"},
+		// Another column with the same name.
+		{"SELECT 1 FROM a WHERE (a.r).id = :p AND r[1].id = :q", "- -"},
+		{"SELECT 1 FROM a WHERE EXISTS (SELECT 1 FROM (SELECT y AS id FROM b) q WHERE id = :p AND a.id = :q)", "- a.id"},
+		{"SELECT 1 FROM a WHERE EXISTS (SELECT 1 FROM f(1) q WHERE q.id = :p AND id = :q)", "- -"},
+		{"SELECT 1 FROM a JOIN (SELECT 1) q ON TRUE WHERE x = :p", "a.x"},
+		{"SELECT 1 FROM a AS z(x, id) WHERE z.id = :p AND id = :q", "- -"},
+		{"WITH a AS (SELECT y AS id FROM b WHERE y = :p) SELECT 1 FROM a WHERE id = :q", "b.y -"},
+		{"WITH a AS (SELECT * FROM a WHERE id = :p) SELECT 1 FROM a WHERE id = :q", "a.id -"},
+		{"WITH RECURSIVE a AS (SELECT 1 AS id UNION SELECT id FROM a WHERE id = :p), b AS (SELECT 1 FROM b WHERE y = :q) SELECT 1", "- -"},
+		{"WITH w AS (SELECT 1) SELECT 1 FROM w, a WHERE a.id = :p", "a.id"},
+		{"SELECT 1 FROM a WHERE id = :p AND EXISTS (WITH a AS (SELECT 1) SELECT 1 FROM a)", "a.id"},
 		// Stored in a column.
 		{"INSERT INTO a (id, x) VALUES (:p, :q)", "a.id! a.x!"},
 		{"INSERT INTO a (id, x) VALUES (:p, :q), (:r::int, 1), (f(:s), 1 + :t), (:u + 1, -:v)", "a.id! a.x! a.id! - - - -"},
@@ -163,6 +174,8 @@ func TestNulls(t *testing.T) {
 		{"UPDATE a SET x = 1 WHERE x = :p RETURNING old.x", "a b"},
 		{"UPDATE a SET x = 1 WHERE x = :p RETURNING new.x", "a b"},
 		{"UPDATE a SET x = 1 WHERE x = :p RETURNING old, new", ""},
+		{"UPDATE a SET x = 1 WHERE x = :p RETURNING \"old\".x", "a b"},
+		{"UPDATE a SET x = 1 WHERE x = :p RETURNING a.new.x", ""},
 		{"UPDATE a SET x = 1 WHERE x = :p RETURNING WITH (OLD AS o) o.x", "a b"},
 	} {
 		q := must(t, c.sql)

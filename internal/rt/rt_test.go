@@ -302,6 +302,15 @@ func TestMisuseNeverReachesTheDatabase(t *testing.T) {
 	}
 }
 
+func TestBytes(t *testing.T) {
+	if got := Bytes(nil); got == nil || len(got) != 0 {
+		t.Error("nil would be NULL")
+	}
+	if got := Bytes([]byte("a")); string(got) != "a" {
+		t.Error(got)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeDB{}

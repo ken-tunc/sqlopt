@@ -147,7 +147,11 @@ func (g *generator) id(c schema.Column) string {
 	if c.Table == "" {
 		return ""
 	}
-	return g.IDs[schema.Key(c.Table, c.Name)]
+	name := c.Name
+	if c.From != "" {
+		name = c.From
+	}
+	return g.IDs[schema.Key(c.Table, name)]
 }
 
 func (g *generator) fields(p *page, cols []schema.Column) error {

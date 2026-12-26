@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,7 @@ type session struct {
 	name        string // of the scratch database
 	cat         *schema.Catalog
 	types       map[uint32]schema.Type
+	bases       map[uint32]uint32           // type OID of a domain -> of the type below it
 	columns     map[[2]uint32]schema.Column // by table OID and column number
 }
 
@@ -86,6 +88,21 @@ func (s *session) Describe(ctx context.Context, sql string) (*check.Desc, error)
 	if err != nil {
 		return nil, err
 	}
+	// A domain may forbid the NULLs below, so plan with the types below domains.
+	plain := slices.Clone(st.ParamOIDs)
+	for i := range plain {
+		for s.bases[plain[i]] != 0 {
+			plain[i] = s.bases[plain[i]]
+		}
+	}
+	if !slices.Equal(plain, st.ParamOIDs) {
+		if err := s.conn.PgConn().Deallocate(ctx, name); err != nil {
+			return nil, err
+		}
+		if _, err := s.conn.PgConn().Prepare(ctx, name, sql, plain); err != nil {
+			return nil, err
+		}
+	}
 	args := ""
 	if n := len(st.ParamOIDs); n > 0 {
 		args = "(NULL" + strings.Repeat(", NULL", n-1) + ")"
@@ -101,6 +118,9 @@ func (s *session) Describe(ctx context.Context, sql string) (*check.Desc, error)
 	for _, f := range st.Fields {
 		origin := s.columns[[2]uint32{f.TableOID, uint32(f.TableAttributeNumber)}]
 		c := schema.Column{Table: origin.Table, Name: f.Name, Type: s.types[f.DataTypeOID], NotNull: origin.NotNull}
+		if origin.Name != f.Name {
+			c.From = origin.Name
+		}
 		d.Columns = append(d.Columns, c)
 	}
 	return d, nil
@@ -178,6 +198,10 @@ func (s *session) load(ctx context.Context, ddl string) error {
 	if _, err := s.conn.Exec(ctx, ddl); err != nil {
 		return err
 	}
+	// pg_dump empties the search path, and then no query finds its tables.
+	if _, err := s.conn.Exec(ctx, "SELECT set_config('search_path', NULL, false) WHERE current_setting('search_path') IN ('', '\"\"')"); err != nil {
+		return err
+	}
 	// Plans must not depend on the NULLs that Describe passes.
 	if _, err := s.conn.Exec(ctx, "SET plan_cache_mode = force_generic_plan"); err != nil {
 		return err
@@ -200,8 +224,12 @@ func (s *session) loadTypes(ctx context.Context) error {
 		return err
 	}
 	byOID := map[uint32]pgType{}
+	s.bases = map[uint32]uint32{}
 	for _, t := range list {
 		byOID[t.OID] = t
+		if t.Kind == "d" {
+			s.bases[t.OID] = t.Base
+		}
 		if t.Kind == "e" {
 			s.cat.Enums = append(s.cat.Enums, schema.Enum{Name: t.Name, Values: t.Labels})
 		}
@@ -217,7 +245,7 @@ func (s *session) loadTypes(ctx context.Context) error {
 			out.Go, out.Enum = "string", t.Name
 		case t.Element != 0:
 			e := resolve(byOID[t.Element])
-			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" {
+			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" && !e.Array {
 				out.Go, out.Enum, out.Array = e.Go, e.Enum, true
 			}
 		case t.BuiltIn:
@@ -296,7 +324,8 @@ func (s *session) loadTables(ctx context.Context) error {
 	return s.loadViews(ctx, index)
 }
 
-// loadViews finds the tables behind every view.
+// loadViews finds the tables behind every view, and the partitions and
+// inheriting tables that share rows with a table.
 func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
 	type read struct {
 		View  uint32
@@ -306,10 +335,11 @@ func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
 			SELECT DISTINCT r.ev_class AS view, d.refobjid AS rel FROM pg_rewrite r
 			JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
 			WHERE d.refobjid <> r.ev_class
+			UNION SELECT inhrelid, inhparent FROM pg_inherits UNION SELECT inhparent, inhrelid FROM pg_inherits
 		), every AS (
 			SELECT * FROM direct UNION SELECT e.view, d.rel FROM every e JOIN direct d ON d.view = e.rel
 		)
-		SELECT e.view, c.relname::text AS "table" FROM every e JOIN pg_class c ON c.oid = e.rel ORDER BY 1, 2`, pgx.RowToStructByName[read])
+		SELECT e.view, c.relname::text AS "table" FROM every e JOIN pg_class c ON c.oid = e.rel WHERE e.rel <> e.view ORDER BY 1, 2`, pgx.RowToStructByName[read])
 	for _, r := range reads {
 		if i, ok := index[r.View]; ok {
 			s.cat.Tables[i].Reads = append(s.cat.Tables[i].Reads, r.Table)

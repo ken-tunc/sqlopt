@@ -139,7 +139,7 @@ func TestRejected(t *testing.T) {
 		{"other reading", "many", one + "\n@opt A\nAND id = 1", fake{params: orgs, columns: id, canonical: func(sql string) (string, error) { return sql, nil }}, "in another way"},
 		{"no tables", "many", one, fake{params: orgs, columns: id, noTables: bad}, "cannot list the tables of the query: syntax error"},
 		{"hidden table", "many", "SELECT id FROM users", fake{columns: id, tables: []string{"zz", "users", "docs"}}, "docs is used in a way that sqlopt cannot check"},
-		{"view", "many", "SELECT id FROM recent", fake{columns: id, tables: []string{"recent"}}, "the view recent reads docs"},
+		{"view", "many", "SELECT id FROM recent", fake{columns: id, tables: []string{"recent"}}, "recent shows rows of docs"},
 		{"combination", "many", one + "\n@opt A\nAND id = 1\n@opt B\nAND id = 2", fake{params: orgs, columns: id, describe: func(sql string) (*Desc, error) {
 			if strings.Contains(sql, "id = 2") && !strings.Contains(sql, "id = 1") {
 				return nil, bad

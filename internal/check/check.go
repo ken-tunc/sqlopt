@@ -160,7 +160,7 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 		if t := c.s.Catalog().Table(name); t != nil {
 			for _, r := range t.Reads {
 				if c.Require[r] != "" {
-					return c.fail(c.q.Line, "the view %s reads %s, which is listed under require; list the view too", name, r)
+					return c.fail(c.q.Line, "%s shows rows of %s, which is listed under require; list %s too", name, r, name)
 				}
 			}
 		}

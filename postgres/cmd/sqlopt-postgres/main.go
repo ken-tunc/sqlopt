@@ -7,11 +7,16 @@ package main
 import (
 	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/ken-tunc/sqlopt/internal/cli"
 	"github.com/ken-tunc/sqlopt/postgres"
 )
 
 func main() {
-	os.Exit(cli.Main(context.Background(), postgres.Dialect{DSN: os.Getenv("SQLOPT_DSN")}, os.Args, os.Stdout, os.Stderr))
+	// Cancelling, unlike being killed, removes the scratch database.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop) // a second signal kills
+	os.Exit(cli.Main(ctx, postgres.Dialect{DSN: os.Getenv("SQLOPT_DSN")}, os.Args, os.Stdout, os.Stderr))
 }

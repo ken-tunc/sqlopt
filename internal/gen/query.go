@@ -213,6 +213,8 @@ func (w *writer) args(frag int) (sig, set string) {
 			value = "rt.NullArray(" + name + ")"
 		case v.Type.Array:
 			value = "rt.Array(" + name + ")"
+		case v.Type.Go == "[]byte" && !v.Null:
+			value = "rt.Bytes(" + name + ")"
 		case v.Null && !nullable(v.Type):
 			t = "*" + t
 		}

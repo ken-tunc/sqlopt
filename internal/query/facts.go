@@ -62,10 +62,10 @@ func (q *Query) MayBeNull(table string) bool {
 			if c.word(i+1, "with") {
 				return true
 			}
-		case "old", "new":
-			if c.punct(i+1, ".") {
-				return true
-			}
+		}
+		// "old" in quotes is the same row.
+		if id := c.id(i); (id == "old" || id == "new") && c.punct(i+1, ".") && !c.punct(i-1, ".") {
+			return true
 		}
 	}
 	for _, a := range c.arms {
@@ -307,7 +307,9 @@ func (c *compiler) column(lo, hi int, has func(table, column string) bool) (tabl
 	case 1:
 		name = c.id(lo)
 	case 3:
-		alias, name = c.id(lo), c.id(lo+2)
+		if alias, name = c.id(lo), c.id(lo+2); alias == "" { // (value).field
+			return "", ""
+		}
 	}
 	if name == "" {
 		return "", ""
@@ -319,11 +321,30 @@ func (c *compiler) column(lo, hi int, has func(table, column string) bool) (tabl
 		}
 	}
 	for ; a != nil; a = a.parent {
+		unknown := false // a relation here may have the column
 		for _, r := range a.refs {
-			if (alias == "" || alias == r.alias) && has(r.table, name) {
+			switch {
+			case alias != "" && alias != r.alias:
+			case r.table == "" || r.renamed || c.readsCTE(r):
+				unknown = true
+			case has(r.table, name):
 				return r.table, name
 			}
 		}
+		if unknown {
+			return "", ""
+		}
 	}
 	return "", ""
+}
+
+// readsCTE reports whether r can be a common table expression that has the name
+// of a table. WITH docs AS (SELECT ... FROM docs) reads the table.
+func (c *compiler) readsCTE(r *tableRef) bool {
+	for _, w := range c.ctes {
+		if w.name == r.table && (w.recursive || r.pos >= w.hi) {
+			return true
+		}
+	}
+	return false
 }

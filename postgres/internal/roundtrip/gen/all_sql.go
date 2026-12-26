@@ -89,9 +89,9 @@ func (q *Queries) AddRequired(id int32, aInt2 int16, aInt4 int32, aInt8 int64, a
 	s.Set(14, aTimestamptz)
 	s.Set(15, aTimestamp)
 	s.Set(16, aDate)
-	s.Set(17, aBytea)
-	s.Set(18, ajson)
-	s.Set(19, aJsonb)
+	s.Set(17, rt.Bytes(aBytea))
+	s.Set(18, rt.Bytes(ajson))
+	s.Set(19, rt.Bytes(aJsonb))
 	s.Set(20, aMood)
 	s.Set(21, aSmall)
 	h := &AddRequiredQuery{s: s}
@@ -183,8 +183,8 @@ func (q *Queries) FindRequired(id int32, aInt2 int16, aInt4 int32, aInt8 int64, 
 	s.Set(14, aTimestamptz)
 	s.Set(15, aTimestamp)
 	s.Set(16, aDate)
-	s.Set(17, aBytea)
-	s.Set(18, aJsonb)
+	s.Set(17, rt.Bytes(aBytea))
+	s.Set(18, rt.Bytes(aJsonb))
 	s.Set(19, aMood)
 	s.Set(20, aSmall)
 	h := &FindRequiredQuery{s: s}
