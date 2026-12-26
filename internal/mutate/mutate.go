@@ -198,6 +198,9 @@ func (r *rewriter) statements(list []ast.Stmt) {
 			if s.Tok == token.CONTINUE || s.Tok == token.BREAK {
 				r.add(s, "remove "+r.show(s), "")
 			}
+			if s.Tok == token.CONTINUE {
+				r.add(s, r.show(s)+" => break", "break")
+			}
 		}
 	}
 }
@@ -244,7 +247,12 @@ func (r *rewriter) replace(n ast.Node) string {
 	inner := r.print(n, n.Pos(), n.End())
 	e, ok := n.(ast.Expr)
 	if !ok {
-		return fmt.Sprintf("if mutantOn != %d { %s }", first, inner)
+		// Not a switch, in which break would mean something else.
+		var b strings.Builder
+		for i, c := range r.todo[n] {
+			fmt.Fprintf(&b, "if mutantOn == %d { %s } else ", first+i, c.with)
+		}
+		return b.String() + "{ " + inner + " }"
 	}
 	t := types.TypeString(types.Default(r.info.Types[e].Type), func(p *types.Package) string {
 		if p == r.pkg {

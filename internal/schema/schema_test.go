@@ -69,6 +69,8 @@ func TestFindIDs(t *testing.T) {
 		{"no key", []Table{keyless}, nil, "map[]"},
 		{"one refers to no key", []Table{docs, keyless, table("a", "id int64, d int64", "d>docs.id", "d>loose.x")}, nil, "map[a.d:DocID a.id:AID docs.id:DocID]"},
 		{"foreign key", []Table{table("a", "id int64, doc int64, x int64", "doc>docs.id"), docs}, nil, "map[a.doc:DocID a.id:AID docs.id:DocID]"},
+		{"second foreign key", []Table{table("a", "id int64, x int64, doc int64", "x>docs.owner", "doc>docs.id"), docs}, nil, "map[a.doc:DocID a.id:AID docs.id:DocID]"},
+		{"no key, then one", []Table{docs, keyless, table("a", "id int64, d int64", "d>loose.x", "d>docs.id")}, nil, "map[a.d:DocID a.id:AID docs.id:DocID]"},
 		{"key that refers", []Table{table("extras", "id int64", "id>docs.id"), docs}, nil, "map[docs.id:DocID extras.id:DocID]"},
 		{"chain", []Table{table("a", "x int64, y int64", "y>extras.id"), table("extras", "id int64", "id>docs.id"), docs}, nil,
 			"map[a.x:AX a.y:DocID docs.id:DocID extras.id:DocID]"},
@@ -88,6 +90,7 @@ func TestFindIDs(t *testing.T) {
 		{"no table", []Table{docs}, map[string]string{"x": "X"}, `no column "x"`},
 		{"not a key type", []Table{table("a", "id int64, f float64")}, map[string]string{"a.f": "F"}, "a.f is float64"},
 		{"not a Go name", []Table{docs}, map[string]string{"docs.owner": "userID"}, `use "UserID"`},
+		{"two Go types behind other columns", []Table{docs, table("a", "id int64, x int64, d int32", "d>docs.id")}, nil, "DocID would be int64 for docs.id and int32 for a.d"},
 		{"two Go types", []Table{docs, table("a", "id int64, d int32", "d>docs.id")}, nil, "DocID would be int64 for docs.id and int32 for a.d"},
 	} {
 		ids, err := FindIDs(&Catalog{Tables: c.tables}, c.named)

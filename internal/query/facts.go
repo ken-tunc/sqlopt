@@ -178,11 +178,10 @@ func (c *compiler) passes(a *arm, table string, has func(table, column string) b
 			for c.punct(next, ")") {
 				next++
 			}
-			if name == "" || !c.named(next, it.hi) { // (SELECT d.id) without more always has a row
-				continue
-			}
-			if from, _ := c.column(lo, end, has); from == "" || from == table {
-				return true
+			if name != "" && c.named(next, it.hi) { // (SELECT d.id) without more always has a row
+				if from, _ := c.column(lo, end, has); from == "" || from == table {
+					return true
+				}
 			}
 		}
 	}
