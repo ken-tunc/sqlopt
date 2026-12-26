@@ -116,14 +116,11 @@ func (p *goPackage) read(file string) error {
 	}
 	for _, d := range f.Decls {
 		g, ok := d.(*ast.GenDecl)
-		if !ok {
+		if !ok || g.Tok != token.TYPE {
 			continue
 		}
 		for _, s := range g.Specs {
-			t, ok := s.(*ast.TypeSpec)
-			if !ok {
-				continue
-			}
+			t := s.(*ast.TypeSpec)
 			why := ""
 			if t.TypeParams != nil {
 				why = "it is generic; define a type for the case that you need"
