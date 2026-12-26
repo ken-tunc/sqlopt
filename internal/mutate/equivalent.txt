@@ -29,7 +29,7 @@ query/facts.go belongs: j < end => <= # a parenthesis is no name
 query/compile.go tables: i < hi => <= # hi is a keyword or a closing parenthesis
 query/rules.go Aggregates: i < cl.hi => <= # cl.hi is a keyword or a parenthesis, not the name of a function
 query/rules.go clauseAt: x.lo <= at => < # a clause starts with its keyword, or the parenthesis of a statement is there
-query/rules.go reused: literal 1 + 1 # the first value has at least one token before its comma
+query/rules.go reused: literal 1 + 1 (2) # the first value has at least one token before its comma
 query/rules.go reused: i < s.hi => <= # s.hi is a keyword, a comma or a closing parenthesis
 query/rules.go excluded: i < w.hi => <= # w.hi is a keyword or a closing parenthesis
 query/scope.go analyze: i < cl.hi => <= # cl.hi is a keyword or a closing parenthesis

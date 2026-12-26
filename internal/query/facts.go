@@ -221,14 +221,19 @@ func (c *compiler) aggregate(i int, a *arm) bool {
 	if !aggregates[c.toks[i].id] || !c.punct(i+1, "(") {
 		return false
 	}
+	return !c.windowed(i) && c.belongs(i, a)
+}
+
+// windowed reports whether the function call at token i has an OVER.
+func (c *compiler) windowed(i int) bool {
+	if !c.punct(i+1, "(") { // d.max
+		return false
+	}
 	end := c.match[i+1] + 1
 	if c.word(end, "filter") && c.punct(end+1, "(") { // else an alias
 		end = c.match[end+1] + 1
 	}
-	if c.word(end, "over") && (c.punct(end+1, "(") || c.id(end+1) != "" && !afterItems[c.keyword(end+1)]) { // else an alias
-		return false
-	}
-	return c.belongs(i, a)
+	return c.word(end, "over") && (c.punct(end+1, "(") || c.id(end+1) != "" && !afterItems[c.keyword(end+1)]) // else an alias
 }
 
 // belongs reports whether the aggregate function at token i is one of a.

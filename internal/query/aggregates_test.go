@@ -65,7 +65,6 @@ func TestAggregates(t *testing.T) {
 		{"DELETE FROM t WHERE t.id = :id RETURNING (SELECT count(*) FROM u x WHERE G)", ""},
 		// The same for a value in a select list.
 		{"SELECT (SELECT count(*) FROM u x WHERE G) AS n FROM t ORDER BY (SELECT count(*) FROM u x WHERE G)", ""},
-		{"SELECT (SELECT count(*) FROM u x WHERE G) AS n FROM t GROUP BY t.a HAVING count(*) > 1", ""},
 		{"SELECT (SELECT count(*) FROM u x WHERE G HAVING count(*) = 0) AS n FROM t", "count(...)"},
 		{"SELECT (SELECT z.n FROM (SELECT count(*) AS n FROM u x WHERE G) z WHERE z.n = 0) AS n FROM t", "count(...)"},
 		{"SELECT 1 FROM (SELECT (SELECT x.n FROM u x WHERE G) AS s FROM t) z WHERE z.s IS NULL", "gives a value here"},
@@ -120,26 +119,16 @@ func TestAggregates(t *testing.T) {
 		{"SELECT 1 FROM (SELECT x.count AS n FROM a x WHERE G) z", ""},
 		{"SELECT 1 FROM (SELECT count AS n, count.id, s.count.id FROM u x WHERE G) z", ""},
 		// A value of the result that something else reads again.
-		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "reads a value"},
-		{"SELECT (SELECT x.n FROM u x WHERE G) AS k, t.a FROM t GROUP BY 2", ""},
-		{"SELECT t.*, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 3", "reads a value"},
-		{"SELECT t.*, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "reads a value"}, // cannot tell what 1 is
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY t.a, ROLLUP (1, 2)", "reads a value"},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY DISTINCT 2, 1", "reads a value"},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY ALL 2, 1", "reads a value"},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY round(t.a, 2), t.a + 2, 2 + t.a", ""},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY ALL", "reads a value"},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY k", "reads a value"},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) k FROM t GROUP BY t.a, k", "reads a value"},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY t.k, k(1), k.a", ""},
-		{"SELECT (SELECT x.n FROM u x WHERE G) AS count FROM a GROUP BY count", ""}, // the column a.count
-		{"SELECT t.a, 1 + (SELECT x.n FROM u x WHERE G) FROM t GROUP BY t.a", ""},
+		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "GROUP BY cannot be next to"},
+		{"SELECT set, values, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY set, values, k", "GROUP BY cannot be next to"},
 		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t UNION SELECT t.a FROM t GROUP BY 1", ""},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t, f(k)", ""}, // a column in PostgreSQL
+		// Columns that are called like a clause.
+		{"SELECT 1 FROM t JOIN (SELECT set, count(*) AS n FROM u x WHERE G GROUP BY set) z ON z.n = 1", "count(...)"},
+		{"SELECT 1 FROM t JOIN (SELECT x.do, set, count(*) AS n FROM u x WHERE G GROUP BY x.do, set) z ON z.n = 1", "count(...)"},
+		{"INSERT INTO t (id, set) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET set = 1, n = 2 WHERE t.set > excluded.set", "reads a value"},
 		{"SELECT count(*) AS k FROM u x WHERE G GROUP BY k", ""},                             // not a query that a database accepts
 		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM (SELECT 1 AS k) t WHERE k = 1", ""}, // a column in PostgreSQL
-		{"SELECT (SELECT x.n FROM u x WHERE G) FROM t GROUP BY (t.a)", ""},
-		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY ROLLUP ((t.a, 2))", "reads a value"},
-		{"SELECT t.*, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY t.a", ""},
 		{"SELECT x.a, count(*) FROM u x WHERE G GROUP BY ALL", ""},
 		{"SELECT x.*, count(*) FROM u x WHERE G GROUP BY 1", ""},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
@@ -149,6 +138,10 @@ func TestAggregates(t *testing.T) {
 		{"WITH i AS (INSERT INTO w (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE w.n > excluded.n RETURNING id) INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G", ""},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = excluded.n WHERE t.id = excluded.id", ""},
 		{"INSERT INTO t (n, id) SELECT count(*), 1 FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = excluded.n WHERE t.id = excluded.id", ""},
+		{"INSERT INTO t (id, n) SELECT x.a, count(*) OVER () FROM u x GROUP BY x.a HAVING G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) SELECT x.a, count(*) FILTER (WHERE x.b > 1) OVER w FROM u x GROUP BY x.a HAVING G WINDOW w AS () ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) SELECT x.a, count(*) FROM u x GROUP BY x.a HAVING G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", ""},
+		{"INSERT INTO t (id, n) SELECT x.a, x.count FROM u x GROUP BY x.a HAVING G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", ""},
 		{"INSERT INTO t SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
 		{"INSERT INTO t (id, a, n) SELECT w.*, (SELECT x.n FROM u x WHERE G) FROM w WHERE true ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
 		{"INSERT INTO t (id, a, n) SELECT w.*, (SELECT x.n FROM u x WHERE G) FROM w WHERE true ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.id = excluded.id", "reads a value"},
@@ -161,6 +154,7 @@ func TestAggregates(t *testing.T) {
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G UNION SELECT 1, 2 ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
 		// Markers elsewhere do not matter: they are filters, and G3 keeps them out of conditions.
 		{"SELECT 1 FROM t JOIN (SELECT count(*) AS n FROM u x WHERE\n-- @opt A\nx.a = 1) z ON z.n = 0", ""},
+		{"WITH v AS (SELECT x.n FROM u x WHERE\n-- @opt A\nx.a = 1) SELECT (SELECT v.n FROM v) AS n FROM v JOIN (SELECT v.n FROM v) z ON true GROUP BY (SELECT v.n FROM v) LIMIT 1", ""},
 	}
 	has := func(table, column string) bool { return table == "a" && column == "count" }
 	for _, c := range cases {
@@ -211,6 +205,12 @@ func TestNamesOfSQLite(t *testing.T) {
 		value + "WHERE EXISTS (SELECT 1 FROM k)":                                 true,
 		value + "WHERE EXISTS (SELECT 1 FROM w AS k WHERE k.a = 0)":              true,
 		value + "JOIN w ON k = 0":                                                false,
+		value + ", f(k)":                                                         false,
+		value + "JOIN f(coalesce(k, 1)) j ON j.a = 0":                            false,
+		value + ", f(t.k) k":                                                     true,
+		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE k = 0":         false,
+		"SELECT (SELECT x.n FROM u x WHERE G) 'K''s' FROM t WHERE \"k's\" = 0":   false,
+		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE t.a = 'k'":     true,
 		value + "ORDER BY k":                                                     true,
 		"SELECT (SELECT x.n FROM u x WHERE G) AS n FROM t WHERE n = 0":           true, // the column t.n
 		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING k < 3":   false,

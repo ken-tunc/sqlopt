@@ -2,7 +2,6 @@ package query
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -71,10 +70,23 @@ func (c *compiler) checkCTEs() error {
 				if in.condition {
 					return c.fail(r.pos, "%s contains markers and cannot be used inside a condition; join it instead", r.table)
 				}
+				if !or && in.parent != nil && c.noRelation(in.parent, in.stmt) { // Aggregates rejects the others
+					return c.fail(r.pos, "%s contains markers and cannot be used in LIMIT or in an argument of a function in FROM; join it instead", r.table)
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// noRelation reports whether the subquery at token at of a is in a place where
+// statement and tables reject markers: LIMIT, or FROM without being a relation.
+func (c *compiler) noRelation(a *arm, at int) bool {
+	switch c.clauseAt(a, at).kw {
+	case "limit", "offset", "fetch", "from", "using":
+		return c.placeOf(a, at) == inOther
+	}
+	return false
 }
 
 // Aggregates checks the rest of G3, for which the database has to name its
@@ -95,14 +107,16 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 				return c.fail(at, "a subquery with markers on OR conditions gives a value here, which can decide which rows appear; without a marker more rows could; use such a subquery in EXISTS, IN or FROM, or in the select list of the query itself")
 			}
 			if p == inValue {
+				if a.group.hi != 0 { // GROUP BY 1, GROUP BY k: there are many ways to group by the value
+					return c.fail(a.group.lo, "GROUP BY cannot be next to a subquery with markers on OR conditions in the select list: it could group by that value, and without a marker more rows could appear; group in a subquery in FROM")
+				}
 				if i := c.reused(a, at, true, has); i != 0 {
 					return c.fail(i, reusedMsg)
 				}
 				continue
 			}
-			if p == inHaving && shown {
-				continue
-			}
+			// Of the values that are shown, HAVING changes only those of window functions.
+			windows := p == inHaving && shown
 			for _, cl := range c.clauses(a.lo, a.hi) {
 				if setOps[cl.kw] && cl.lo > a.lo {
 					break // the rest belongs to the next arm
@@ -111,7 +125,7 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 					continue
 				}
 				for i := cl.body; i < cl.hi; i++ {
-					if names[functionName(c.id(i))] && c.calls(i, has) && c.belongs(i, a) {
+					if names[functionName(c.id(i))] && c.calls(i, has) && c.belongs(i, a) && (!windows || c.windowed(i)) {
 						if shown && cl.kw == "select" { // fine, unless something else reads the value
 							if j := c.reused(a, i, false, has); j != 0 {
 								return c.fail(j, reusedMsg)
@@ -142,7 +156,7 @@ const reusedMsg = "this reads a value of the result that is computed from rows t
 func (c *compiler) reused(a *arm, at int, single bool, has func(table, column string) bool) int {
 	cl := c.clauseAt(a, at)
 	for i := range c.top(cl.body, at) {
-		if c.keyword(i) == "values" {
+		if c.keyword(i) == "values" && c.punct(i+1, "(") { // else a column
 			rows := c.splitComma(i+1, at)
 			return c.excluded(a, len(c.splitComma(rows[len(rows)-1].lo+1, at))-1)
 		}
@@ -152,16 +166,18 @@ func (c *compiler) reused(a *arm, at int, single bool, has func(table, column st
 	}
 	before := c.splitComma(cl.body, at)
 	k := len(before) - 1
-	alias := c.id(c.splitComma(cl.body, cl.hi)[k].hi - 1) // or the end of the value, which does no harm
+	end := c.splitComma(cl.body, cl.hi)[k].hi - 1
+	// Without an alias this is the end of the value, which does no harm.
+	alias := c.id(end)
+	if t := c.toks[end]; c.bare && t.kind == tString { // SQLite reads a name in AS 'k'
+		alias = strings.ToLower(strings.ReplaceAll(t.text[1:len(t.text)-1], "''", "'"))
+	}
 	if slices.ContainsFunc(before[:k], func(it boolItem) bool { return c.toks[it.hi-1].text == "*" }) {
 		k = -1 // cannot tell
 	}
 	var named []span // where the name of the value can stand for it
-	if single {
-		named = append(named, a.group)
-	}
 	if c.bare && single {
-		named = append(named, a.conds...)
+		named = append(append(named, a.conds...), a.arguments...)
 	} else if c.bare {
 		named = append(named, a.having)
 	}
@@ -175,26 +191,8 @@ func (c *compiler) reused(a *arm, at int, single bool, has func(table, column st
 			}
 		}
 	}
-	if single && c.word(a.group.hi-1, "all") { // GROUP BY ALL
-		return a.group.lo
-	}
-	for i := a.group.lo; single && i < a.group.hi; i++ {
-		if c.id(i) != "" && !groupWords[c.id(i)] && c.punct(i+1, "(") { // round(a, 2)
-			i = c.match[i+1]
-		}
-		n, err := strconv.Atoi(c.toks[i].text)
-		if err != nil || c.toks[i-1].kind == tOp || i+1 < a.group.hi && !c.punct(i+1, ",") && !c.punct(i+1, ")") {
-			continue
-		}
-		if k < 0 || n == k+1 { // GROUP BY 1
-			return i
-		}
-	}
 	return c.excluded(a, k)
 }
-
-// groupWords can stand before a parenthesis in GROUP BY without being a function.
-var groupWords = set("distinct", "all", "rollup", "cube", "sets")
 
 // excluded returns the token where the WHERE of a DO UPDATE reads column k of
 // the rows that a gives to an INSERT, or 0. k is negative if it is not known.

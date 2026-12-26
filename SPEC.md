@@ -82,13 +82,16 @@ Details that are easy to miss:
   `internal/check` runs this part.
   - `count(*)`, `row_number()` and the like are fine in the select list of the query itself
     and of a subquery in that select list, but not together with a HAVING that uses one.
-  - No other part of the query may read such a value again: not GROUP BY, by its name or
-    its position, not the WHERE of a DO UPDATE through `excluded`, and in SQLite, where
-    conditions know the names of the select list, not WHERE, ON or HAVING.
+  - No other part of the query may read such a value again: not the WHERE of a DO UPDATE
+    through `excluded`, and in SQLite, where these know the names of the select list, not
+    WHERE, ON, HAVING or the arguments of a function in FROM.
+  - A SELECT with such a subquery in its select list cannot have a GROUP BY, which could
+    refer to the value by its name or position. Group in a derived table instead.
   - For "the latest visible document of each folder", use `DISTINCT ON` or a subquery
     with `LIMIT 1` instead of `row_number()` in a derived table.
 - G3 rejects markers in a subquery that is an argument of a function in FROM, in the ON
-  of a join in parentheses, and in LIMIT, where NULL means no limit.
+  of a join in parentheses, and in LIMIT, where NULL means no limit. A common table
+  expression with markers cannot be used there either.
 - G4 covers JOINs too, and subqueries anywhere below the OR.
 - G5 counts every place where the name is used.
 - G7 accepts `column = :param`, or `column = column` of another listed table that

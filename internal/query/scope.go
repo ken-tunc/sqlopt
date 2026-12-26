@@ -34,6 +34,7 @@ type arm struct {
 	group, having span
 
 	conds     []span // WHERE, HAVING and ON conditions
+	arguments []span // of the functions in FROM
 	conflicts []span // from ON CONFLICT to the next clause, and the WHERE of its target
 	condition bool   // inside one of the conds of an arm around it
 	replace   bool   // INSERT or UPDATE OR REPLACE
@@ -259,10 +260,8 @@ func (c *compiler) clauses(lo, hi int) []clause {
 				start(i, 1)
 			}
 		case kw == "set":
-			switch out[len(out)-1].kw {
-			case "with": // SEARCH ... SET, CYCLE ... SET
-			case "from", "using": // an alias
-			default:
+			// Else SEARCH ... SET, CYCLE ... SET, an alias or a column.
+			if out[len(out)-1].kw == "update" || c.word(i-1, "update") && c.word(i-2, "do") {
 				start(i, 1)
 			}
 		case tails[kw] && column(i):
@@ -526,6 +525,7 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 		r.table, i = c.dotted(i)
 		r.alias = r.table
 		if c.punct(i, "(") { // a function
+			a.arguments = append(a.arguments, span{i, c.match[i]})
 			r.table, i = "", c.match[i]+1
 			if c.word(i, "with") && c.word(i+1, "ordinality") {
 				i += 2
