@@ -39,6 +39,7 @@ type cte struct {
 	name string
 	span
 	marked bool // contains markers, directly or through another cte
+	or     bool // the same for markers on OR conditions
 }
 
 // insertTarget returns the table name after INSERT [OR x] INTO, and its alias.
@@ -251,7 +252,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 				if c.word(it.lo, "recursive") {
 					it.lo++
 				}
-				c.ctes = append(c.ctes, &cte{c.id(it.lo), it.span, c.marked(it.lo, it.hi)})
+				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, marked: c.marked(it.lo, it.hi)})
 			}
 		case "on":
 			conflict = true
@@ -341,6 +342,12 @@ func (c *compiler) relations(lo, hi int, a *arm) error {
 			left = left || c.word(j, "left") || c.word(j, "full")
 			right = right || c.word(j, "right") || c.word(j, "full")
 		}
+		if left || right {
+			c.outer = append(c.outer, span{s, starts[k+1]})
+		}
+		if right {
+			c.outer = append(c.outer, span{lo, s})
+		}
 		before := len(a.refs)
 		on, err := segment(s, j+1, starts[k+1])
 		if err != nil {
@@ -353,6 +360,17 @@ func (c *compiler) relations(lo, hi int, a *arm) error {
 		}
 	}
 	return nil
+}
+
+// inOuter reports whether token i is in the ON of an outer join, or on a side
+// that can be NULL.
+func (c *compiler) inOuter(i int) bool {
+	for _, s := range c.outer {
+		if s.lo <= i && i < s.hi {
+			return true
+		}
+	}
+	return false
 }
 
 // relation parses one relation and its alias and returns where to read on.

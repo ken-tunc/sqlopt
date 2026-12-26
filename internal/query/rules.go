@@ -17,22 +17,29 @@ func (c *compiler) checkNames() error {
 
 // checkCTEs keeps a common table expression with markers out of conditions.
 // There it could stand under NOT or OR, where a missing part widens the result.
+// One with OR conditions that are marked cannot be in an outer join either.
 func (c *compiler) checkCTEs() error {
-	marked := func(name string) bool {
+	for _, w := range c.ctes {
+		for i := w.lo; i < w.hi; i++ {
+			w.or = w.or || c.frags[c.owner[i]].or
+		}
+	}
+	find := func(name string) (marked, or bool) {
 		for _, w := range c.ctes {
-			if w.marked && w.name == name {
-				return true
+			if w.name == name {
+				marked, or = marked || w.marked, or || w.or
 			}
 		}
-		return false
+		return marked, or
 	}
 	for changed := true; changed; { // what reads a marked one counts as marked
 		changed = false
 		for _, a := range c.arms {
 			for _, r := range a.refs {
+				marked, or := find(r.table)
 				for _, w := range c.ctes {
-					if !w.marked && w.lo <= r.pos && r.pos < w.hi && marked(r.table) {
-						w.marked, changed = true, true
+					if w.lo <= r.pos && r.pos < w.hi && (marked && !w.marked || or && !w.or) {
+						w.marked, w.or, changed = true, or, true
 					}
 				}
 			}
@@ -40,8 +47,12 @@ func (c *compiler) checkCTEs() error {
 	}
 	for _, a := range c.arms {
 		for _, r := range a.refs {
-			if !marked(r.table) {
+			marked, or := find(r.table)
+			if !marked {
 				continue
+			}
+			if or && c.inOuter(r.pos) {
+				return c.fail(r.pos, "%s contains markers on OR conditions and cannot be used in an outer join", r.table)
 			}
 			for in := a; in != nil; in = in.parent {
 				if in.except {

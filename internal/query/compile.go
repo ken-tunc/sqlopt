@@ -28,6 +28,7 @@ type compiler struct {
 	match []int
 	arms  []*arm
 	ctes  []*cte
+	outer []span // outer joins: their ON and the side that can be NULL
 	frags []fragInfo
 	owner []int    // innermost name around every token, 0 for none
 	names []string // parameters
@@ -227,6 +228,9 @@ func (c *compiler) fragment(tok, lo, hi int, p place, x ctx) (int, error) {
 	}
 	if x.inOR && (p == onAnd || p == onJoin) {
 		return 0, c.fail(tok, "@opt %s marks a %s inside an OR: forgetting it would show more rows; remove the marker or mark the whole group", m.name, p)
+	}
+	if p == onOr && c.inOuter(tok) {
+		return 0, c.fail(tok, "@opt %s marks an OR condition in an outer join: without it a row is not found, and a query that looks for missing rows would show more", m.name)
 	}
 	id := 0
 	for i := 1; i < len(c.frags); i++ {
