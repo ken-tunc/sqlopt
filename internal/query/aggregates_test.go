@@ -121,6 +121,7 @@ func TestAggregates(t *testing.T) {
 		// A value of the result that something else reads again.
 		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "GROUP BY cannot be next to"},
 		{"SELECT (SELECT count(*) FROM u x WHERE G) AS k, count(*) FROM t HAVING count(*) > 1", ""},
+		{"SELECT (SELECT (SELECT x.n FROM u x WHERE G)) AS k FROM t GROUP BY 1", "GROUP BY cannot be next to"},
 		{"SELECT set, values, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY set, values, k", "GROUP BY cannot be next to"},
 		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t UNION SELECT t.a FROM t GROUP BY 1", ""},
 		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t, f(k)", ""}, // a column in PostgreSQL
@@ -153,6 +154,7 @@ func TestAggregates(t *testing.T) {
 		{"INSERT INTO t (id, n) (SELECT x.a, x.n FROM u x WHERE G) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", ""},
 		{"INSERT INTO t (id, n) SELECT 1, 2 UNION SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G UNION SELECT 1, 2 ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) SELECT 1, (SELECT 2) UNION SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
 		// A value that decides which row an INSERT or UPDATE conflicts with.
 		{"INSERT INTO t (id, n) SELECT count(*), 1 FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1", "conflicts with"},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1", ""},
@@ -161,6 +163,7 @@ func TestAggregates(t *testing.T) {
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (lower(n)) DO NOTHING", "conflicts with"},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) WHERE n > 1 DO NOTHING", "conflicts with"},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (other) DO NOTHING", "conflicts with"},
+		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) WHERE id > 1 DO NOTHING ON CONFLICT (n) DO NOTHING", "conflicts with"},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT DO NOTHING", "conflicts with"},
 		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT ON CONSTRAINT k DO UPDATE SET n = 1", "conflicts with"},
 		{"INSERT INTO t SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1", "conflicts with"},
@@ -222,27 +225,28 @@ func TestNamesOfSQLite(t *testing.T) {
 	has := func(table, column string) bool { return table == "t" && column == "n" }
 	const value = "SELECT t.id, (SELECT x.n FROM u x WHERE G) AS k FROM t "
 	for sql, ok := range map[string]bool{
-		value + "WHERE k = 0":                                                    false,
-		value + "WHERE t.k = 0 AND k(1) = 1 AND t.id = 'k'":                      true,
-		value + "WHERE EXISTS (SELECT 1 FROM w WHERE k = 0)":                     false,
-		value + "WHERE 1 = (SELECT ALL k)":                                       false,
-		value + "WHERE EXISTS (SELECT 1 FROM w, k)":                              true,
-		value + "WHERE EXISTS (SELECT 1 FROM k)":                                 true,
-		value + "WHERE EXISTS (SELECT 1 FROM w AS k WHERE k.a = 0)":              true,
-		value + "JOIN w ON k = 0":                                                false,
-		value + ", f(k)":                                                         false,
-		value + "JOIN f(coalesce(k, 1)) j ON j.a = 0":                            false,
-		value + ", f(t.k) k":                                                     true,
-		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE k = 0":         false,
-		"SELECT (SELECT x.n FROM u x WHERE G) 'K''s' FROM t WHERE \"k's\" = 0":   false,
-		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE t.a = 'k'":     true,
-		"SELECT values, (SELECT x.n FROM u x WHERE G) AS k FROM t WHERE k = 0":   false,
-		"SELECT (SELECT x.n FROM u x WHERE G) + 1 FROM t WHERE 1 = t.a":          true,
-		value + "ORDER BY k":                                                     true,
-		"SELECT (SELECT x.n FROM u x WHERE G) AS n FROM t WHERE n = 0":           true, // the column t.n
-		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING k < 3":   false,
-		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING x.c < 3": true,
-		"SELECT count(z.k) AS k FROM (SELECT * FROM u x WHERE G) z WHERE k = 1":  true, // the column z.k
+		value + "WHERE k = 0":                                                            false,
+		value + "WHERE t.k = 0 AND k(1) = 1 AND t.id = 'k'":                              true,
+		value + "WHERE EXISTS (SELECT 1 FROM w WHERE k = 0)":                             false,
+		value + "WHERE 1 = (SELECT ALL k)":                                               false,
+		value + "WHERE EXISTS (SELECT 1 FROM w, k)":                                      true,
+		value + "WHERE EXISTS (SELECT 1 FROM k)":                                         true,
+		value + "WHERE EXISTS (SELECT 1 FROM w AS k WHERE k.a = 0)":                      true,
+		value + "JOIN w ON k = 0":                                                        false,
+		value + ", f(k)":                                                                 false,
+		value + "JOIN f(coalesce(k, 1)) j ON j.a = 0":                                    false,
+		value + ", f(t.k) k":                                                             true,
+		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE k = 0":                 false,
+		"SELECT (SELECT x.n FROM u x WHERE G) 'K''s' FROM t WHERE \"k's\" = 0":           false,
+		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE t.a = 'k'":             true,
+		"SELECT values, (SELECT x.n FROM u x WHERE G) AS k FROM t WHERE k = 0":           false,
+		"SELECT (SELECT x.n FROM u x WHERE G) + 1 FROM t WHERE 1 = t.a":                  true,
+		value + "ORDER BY k":                                                             true,
+		"SELECT (SELECT x.n FROM u x WHERE G) AS n FROM t WHERE n = 0":                   true, // the column t.n
+		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING k < 3":           false,
+		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING x.c < 3":         true,
+		"SELECT x.c, count(*), count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING k < 3": false, // not the first count
+		"SELECT count(z.k) AS k FROM (SELECT * FROM u x WHERE G) z WHERE k = 1":          true,  // the column z.k
 	} {
 		qs, err := Parse("q.sql", "-- name: Q :many\n"+regexp.MustCompile(`\bG\b`).ReplaceAllString(sql, group), lite)
 		if err != nil {

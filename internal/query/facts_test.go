@@ -122,7 +122,9 @@ func TestUses(t *testing.T) {
 		{"INSERT INTO a VALUES (:p)", "-"},
 		{"INSERT INTO a (id) VALUES :p, (:q)", "- -"},
 		{"INSERT INTO a (id) SELECT :p", "-"},
-		{"INSERT INTO a (id) VALUES (:p) ON CONFLICT (id) DO UPDATE SET x = :q WHERE a.id = :r", "a.id! a.x! -"},
+		{"INSERT INTO a (id) VALUES (:p) ON CONFLICT (id) DO UPDATE SET x = :q WHERE a.id = :r", "a.id! a.x! a.id"},
+		{"INSERT INTO s.a AS z (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE z.id = :p AND excluded.x = :q AND b.id = :r", "a.id a.x -"},
+		{"INSERT INTO a (id) SELECT a.y FROM b a WHERE a.id = :p ON CONFLICT (id) DO UPDATE SET x = 1 WHERE a.id = :q AND a.zz = :r", "b.id a.id -"},
 		{"UPDATE b SET y = :p, a_id = :q::int, id = 1 + :r, (y, id) = (:s, 1) WHERE id = :t", "b.y! b.a_id! - - b.id"},
 		{"UPDATE a z SET x = :p, n = coalesce(:q, n) FROM b WHERE z.id = :r", "a.x! - a.id"},
 		{"WITH w AS (INSERT INTO a (x) VALUES (:p) RETURNING id) SELECT 1 FROM w", "a.x!"},
@@ -427,6 +429,24 @@ func TestTruth(t *testing.T) {
 		got := must(t, "SELECT CAST("+sql+" AS BOOLEAN(1)) FROM t").ResultTypes(1)[0] != ""
 		if got != want {
 			t.Errorf("%s: %t", sql, got)
+		}
+	}
+}
+
+// TestFixed tells the direction of a sort key from a column with such a name.
+func TestFixed(t *testing.T) {
+	for _, c := range []struct {
+		key   string
+		fixed bool
+	}{
+		{"d.x", false}, {"f(d.x)", false}, {"d.x DESC", true}, {"d.x ASC NULLS LAST", true}, {"(d.x) DESC", true},
+		{"d.desc", false}, {"d.asc NULLS FIRST", false}, {"d.desc DESC", true}, {"desc", false}, {"desc ASC", true},
+	} {
+		for _, before := range []string{"", "d.id, "} {
+			q := must(t, "SELECT 1 FROM d ORDER BY "+before+"\n-- @sort K\n"+c.key)
+			if q.Frags[1].Fixed != c.fixed {
+				t.Errorf("%s%s: fixed is %v", before, c.key, !c.fixed)
+			}
 		}
 	}
 }
