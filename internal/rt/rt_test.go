@@ -219,6 +219,9 @@ func (f *fakeDB) Prepare(q string) (driver.Stmt, error) {
 func (f *fakeDB) Begin() (driver.Tx, error) { return nil, errors.New("unused") }
 func (f *fakeDB) Close() error              { return nil }
 func (f *fakeDB) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	if f.refuse != "" {
+		return nil, errors.New("no such column")
+	}
 	f.text, f.args = q, args
 	f.open++
 	f.read = 0
@@ -293,6 +296,20 @@ func TestRun(t *testing.T) {
 				t.Errorf("Exec: %v, %v", n, err)
 			}
 		})
+	}
+}
+
+// TestRefused checks that an error of the database names the query.
+func TestRefused(t *testing.T) {
+	db := sql.OpenDB(&fakeDB{refuse: "SELECT"})
+	defer db.Close()
+	id := func(v *int64) []any { return []any{v} }
+	want := start(db).q.Name + ": no such column"
+	if v, err := All(context.Background(), start(db), id); v != nil || err == nil || err.Error() != want {
+		t.Errorf("All: %v, %v", v, err)
+	}
+	if _, err := One(context.Background(), start(db), id); err == nil || err.Error() != want {
+		t.Errorf("One: %v", err)
 	}
 }
 

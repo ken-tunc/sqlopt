@@ -65,6 +65,8 @@ func TestConditions(t *testing.T)  { property.Conditions(t, opener(t)) }
 func TestStatements(t *testing.T)  { property.Statements(t, opener(t)) }
 func TestPermissions(t *testing.T) { property.Permissions(t, opener(t)) }
 func TestWhole(t *testing.T)       { property.Whole(t, opener(t)) }
+func TestSmall(t *testing.T)       { property.Small(t, opener) }
+func TestWrites(t *testing.T)      { property.Writes(t, opener) }
 
 func TestCatalog(t *testing.T) {
 	s := open(t, `

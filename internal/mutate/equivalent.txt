@@ -31,6 +31,7 @@ query/rules.go clauseAt: x.lo <= at => < # a clause starts with its keyword, or 
 query/rules.go reused: literal 1 + 1 (2) # the first value has at least one token before its comma
 query/rules.go reused: i < s.hi => <= # s.hi is a keyword, a comma or a closing parenthesis
 query/rules.go excluded: i < w.hi => <= # w.hi is a keyword or a closing parenthesis
+query/rules.go excluded: continue => break (3) # the target is that of the arm, so it is the same for the other conflicts
 query/rules.go excluded: i < s.hi => <= # s.hi is a keyword or the end
 query/rules.go excluded: i < c.match[s.lo+1] => <= # a parenthesis is no name
 query/scope.go analyze: i < cl.hi => <= # cl.hi is a keyword or a closing parenthesis
