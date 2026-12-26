@@ -117,15 +117,23 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 // calls reports whether the name at i is that of a function, or could be:
 // PostgreSQL reads x.count as count(x) if x has no such column.
 func (c *compiler) calls(i int, has func(table, column string) bool) bool {
-	if c.punct(i+1, "(") {
-		return true
+	if c.punct(i+1, "(") { // in SQLite, max(a, b) is the larger one of two values
+		return !c.bare || !largest[c.id(i)] || len(c.splitComma(i+2, c.match[i+1])) == 1
 	}
-	if !c.punct(i-1, ".") || c.punct(i+1, ".") {
+	if c.bare || !c.punct(i-1, ".") || c.punct(i+1, ".") { // SQLite has no such notation
 		return false
 	}
-	table, _ := c.column(i-2, i+1, has)
-	return table == ""
+	for a := c.armOf(i); a != nil; a = a.parent {
+		for _, r := range a.refs {
+			if r.alias == c.id(i-2) { // it hides those further out
+				return r.renamed || c.readsCTE(r) || !has(r.table, c.id(i))
+			}
+		}
+	}
+	return true
 }
+
+var largest = set("max", "min")
 
 // role says what the rows of a subquery, or the rows that a condition keeps,
 // are for the SELECT around it.
@@ -150,8 +158,6 @@ func (c *compiler) placeOf(a *arm, at int) role {
 		}
 	}
 	switch cl.kw {
-	case "with":
-		return inWith
 	case "where":
 		return inRows
 	case "having":
@@ -162,7 +168,10 @@ func (c *compiler) placeOf(a *arm, at int) role {
 		}
 	case "select", "order", "window", "returning", "insert", "set":
 		return inValue
-	case "", "union", "intersect": // (SELECT ...) UNION (SELECT ...); G3 rejects markers after EXCEPT
+	case "with", "", "union", "intersect": // (SELECT ...) UNION (SELECT ...); G3 rejects markers after EXCEPT
+		if c.word(at-2, "as") || c.word(at-2, "materialized") { // else WITH ... VALUES or WITH ... (SELECT ...)
+			return inWith
+		}
 		for i := range c.top(cl.body, at) {
 			if c.keyword(i) == "values" {
 				return inValue

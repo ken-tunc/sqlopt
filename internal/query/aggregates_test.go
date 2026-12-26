@@ -88,7 +88,34 @@ func TestAggregates(t *testing.T) {
 		{cte + "SELECT 1 FROM t LIMIT (SELECT v.n FROM v)", "gives a value here"},
 		{cte + "SELECT 1 FROM t, generate_series(1, (SELECT v.n FROM v)) s", "gives a value here"},
 		{"SELECT 1 FROM t, (WITH v AS (SELECT count(*) AS n FROM u x WHERE G) SELECT v.n FROM v) z", "count(...)"},
+		{"SELECT 1 FROM t JOIN (" + cte + "VALUES ((SELECT v.n FROM v))) z ON z.n IS NULL", "gives a value here"},
+		{"SELECT 1 FROM (WITH w AS (SELECT 1) VALUES ((SELECT x.n FROM u x WHERE G))) z WHERE z.n IS NULL", "gives a value here"},
+		{"SELECT 1 FROM t WHERE EXISTS (SELECT 1 FROM (WITH w AS (SELECT 1) (SELECT x.n FROM u x WHERE G)) y HAVING count(*) = 0)", "count(...)"},
+		{"SELECT 1 FROM t WHERE EXISTS (SELECT 1 FROM (WITH w AS (SELECT 1) (SELECT x.n FROM u x WHERE G)) y)", ""},
+		{cte + "VALUES ((SELECT count(*) FROM v))", ""},
+		{cte + "(SELECT count(*) FROM v)", ""},
+		{"WITH v AS MATERIALIZED (SELECT x.n FROM u x WHERE G) SELECT 1 FROM t GROUP BY t.a HAVING count(*) > 1", ""},
+		// An aggregate in a subquery that belongs to the SELECT around it.
+		{"SELECT 1 FROM (SELECT (SELECT x.count) AS n FROM u x WHERE G) z", "count(...)"},
+		{"SELECT 1 FROM (SELECT (SELECT (x).count) AS n FROM u x WHERE G) z", "count(...)"},
+		{"SELECT 1 FROM (SELECT (SELECT y.count FROM w y) AS n FROM u x WHERE G) z", ""},
+		{"SELECT 1 FROM (SELECT (SELECT count(*) FILTER (WHERE x.n > 0)) AS n FROM u x WHERE G) z", "count(...)"},
+		{"SELECT 1 FROM (SELECT (SELECT count(*) FILTER (WHERE y.n > 0) FROM w y) AS n FROM u x WHERE G) z", ""},
+		{"SELECT 1 FROM (SELECT (SELECT max(1) WITHIN GROUP (ORDER BY x.n)) AS n FROM u x WHERE G) z", "max(...)"},
+		{"SELECT 1 FROM (SELECT (SELECT max(1) WITHIN GROUP (ORDER BY y.n) FILTER (WHERE x.n > 0) FROM w y) AS n FROM u x WHERE G) z", "max(...)"},
+		{"SELECT 1 FROM (SELECT (SELECT max(1) WITHIN GROUP (ORDER BY y.n) FROM w y) AS n FROM u x WHERE G) z", ""},
+		{"SELECT 1 FROM (SELECT (SELECT count(public.x.n)) AS n FROM x WHERE G) z", "count(...)"},
+		{"SELECT 1 FROM (SELECT (SELECT count(public.y.n) FROM w y) AS n FROM u x WHERE G) z", ""},
+		{"SELECT 1 FROM (SELECT (SELECT count(y.x) FROM w y) AS n FROM u x WHERE G) z", ""},
+		{"SELECT 1 FROM (SELECT (SELECT max(by)) AS n FROM u x WHERE G) z", "max(...)"},
+		{"SELECT 1 FROM (SELECT max(x.a, 0) AS n FROM u x WHERE G) z", "max(...)"},
 		// PostgreSQL reads x.count as count(x), if there is no such column.
+		{"SELECT 1 FROM a x WHERE x.n IN (SELECT x.count FROM u x WHERE G)", "count(...)"},
+		{"SELECT 1 FROM u x WHERE x.n IN (SELECT x.count FROM a x WHERE G)", ""},
+		{"SELECT 1 FROM a y WHERE y.n IN (SELECT y.count FROM u x WHERE G)", ""},
+		{"SELECT 1 FROM (SELECT x.count AS n FROM a x (n, b) WHERE G) z", "count(...)"},
+		{"WITH a AS (SELECT 1) SELECT 1 FROM (SELECT x.count AS n FROM a x WHERE G) z", "count(...)"},
+		{"SELECT 1 FROM (SELECT (x).count AS n FROM a x WHERE G) z", "count(...)"},
 		{"SELECT 1 FROM (SELECT x.count AS n FROM u x WHERE G) z", "count(...)"},
 		{"SELECT 1 FROM (SELECT x.count AS n FROM a x WHERE G) z", ""},
 		{"SELECT 1 FROM (SELECT count AS n, count.id, s.count.id FROM u x WHERE G) z", ""},
@@ -107,6 +134,26 @@ func TestAggregates(t *testing.T) {
 			t.Errorf("%s\n%v", c.sql, err)
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s\ngot %v, want %s", c.sql, err, c.want)
+		}
+	}
+}
+
+// TestAggregatesOfSQLite has names of aggregates that are something else there.
+func TestAggregatesOfSQLite(t *testing.T) {
+	lite := Options{Lex: LexOptions{BareColumns: true}}
+	none := func(table, column string) bool { return false }
+	for item, ok := range map[string]bool{
+		"max(x.a, 0)": true, "min(x.a, x.b)": true, "max(x.a)": false, "min(x.a)": false, "count(x.a)": false,
+		"count(x.a, 0)": false,
+		"x.count":       true, // a column, whatever x is
+	} {
+		src := "-- name: Q :many\nSELECT 1 FROM (SELECT " + item + " AS n FROM (SELECT * FROM u) x WHERE " + group + ") z"
+		qs, err := Parse("q.sql", src, lite)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := qs[0].Aggregates(set("count", "max", "min"), none); (err == nil) != ok {
+			t.Errorf("%s: got %v", item, err)
 		}
 	}
 }

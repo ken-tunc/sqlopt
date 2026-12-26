@@ -25,7 +25,7 @@ query/facts.go operator: i >= 0 => > # a statement does not start with an operat
 query/facts.go readsCTE: r.pos >= w.hi => > # w.hi is a comma or a keyword, never a relation
 query/facts.go fromSubquery: lo < r.pos => <= # a relation is never the parenthesis itself
 query/facts.go fromSubquery: r.pos < c.match[lo] => <= # a relation is never the parenthesis itself
-query/facts.go belongs: j < c.match[i+1] => <= # a parenthesis is no name
+query/facts.go belongs: j < end => <= # a parenthesis is no name
 query/compile.go tables: i < hi => <= # hi is a keyword or a closing parenthesis
 query/rules.go Aggregates: i < cl.hi => <= # cl.hi is a keyword or a parenthesis, not the name of a function
 query/rules.go placeOf: x.lo <= at => < # a clause starts with its keyword, or the parenthesis of a statement is there

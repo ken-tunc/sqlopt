@@ -231,8 +231,12 @@ What to know about the theorems on whole queries:
 - P9 is about SELECT. For the rows that an `ON CONFLICT` changes, there is a rule but no proof.
 - P3 leaves LIMIT and DISTINCT ON aside: with fewer rows to choose from, they can pick
   another one. It is still a row that the query without LIMIT shows.
+  In SQLite, the same goes for a column that is neither in GROUP BY nor in an aggregate:
+  `SELECT d.folder, d.id FROM docs d WHERE (...) GROUP BY d.folder` picks one `id` of each
+  group. If such a column decides about rows, group by it too.
 - If the query itself has aggregates, or subqueries in its select list, P3 is about the rows
-  that go into them. The numbers change.
+  that go into them. The numbers change, and so does the number of rows if a function makes
+  rows of them, as in `SELECT generate_series(count(*), 5)`.
 - The model reads joins from left to right, and a common table expression as the subquery
   that it names. It has no joins in parentheses, no recursion and no HAVING of its own.
 

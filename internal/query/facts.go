@@ -238,21 +238,39 @@ func (c *compiler) belongs(i int, a *arm) bool {
 	}
 	// In a subquery it can still be one of a, if it is about the columns of a:
 	// SELECT (SELECT max(d.id)) FROM docs d.
-	for j := i + 2; j < c.match[i+1]; j++ {
-		if c.id(j) == "" || c.punct(j-1, ".") || c.punct(j+1, "(") {
-			continue
-		}
-		if !c.punct(j+1, ".") {
-			return true // cannot tell whose column it is
-		}
-		for _, r := range a.refs {
-			if r.alias == c.id(j) {
+	of := func(alias string) bool {
+		return slices.ContainsFunc(a.refs, func(r *tableRef) bool { return r.alias == alias })
+	}
+	if !c.punct(i+1, "(") { // d.max, (d).max
+		return c.id(i-2) == "" || of(c.id(i-2))
+	}
+	for lo := i + 1; ; {
+		end := c.match[lo]
+		for j := lo; j < end; j++ {
+			if c.id(j) == "" || c.punct(j-1, ".") || c.punct(j+1, "(") || neverColumn[c.keyword(j)] || c.word(j-1, "order") {
+				continue
+			}
+			if !c.punct(j+1, ".") {
+				return true // cannot tell whose column it is
+			}
+			if of(c.id(j)) || c.punct(j+3, ".") && of(c.id(j+2)) { // d.id, public.docs.id
 				return true
 			}
 		}
+		for lo = end + 1; afterCall[c.id(lo)]; lo++ {
+		}
+		if !c.punct(lo, "(") {
+			return false
+		}
 	}
-	return false
 }
+
+// afterCall are the words between the arguments of an aggregate function and
+// more that counts like them: WITHIN GROUP (...), FILTER (...).
+var afterCall = set("within", "group", "filter")
+
+// neverColumn are words that no database reads as a column without quotes.
+var neverColumn = set("distinct", "all", "order", "where", "and", "or", "not", "is", "null")
 
 // armOf returns the innermost arm around token i.
 func (c *compiler) armOf(i int) (a *arm) {
