@@ -3,7 +3,8 @@
 Plain SQL files, optional parts, typed Go code.
 
 > **Status: early development.** This repository currently holds the
-> specification, its proofs and the query renderer. The generator comes next.
+> specification, its proofs, the SQL reader with its safety checks, and the query
+> renderer. Database support and code generation come next.
 
 You write SQL that runs as it is. A comment marks what is optional:
 
@@ -52,12 +53,14 @@ PostgreSQL is the first target, SQLite the second.
 
 [SPEC.md](SPEC.md) lists the rules and the properties they give. The selection
 rules are modelled and proved in Lean ([proofs/](proofs)), and the Go renderer is
-compared with that model on random queries.
+compared with that model on random queries. Mutation tests check the tests.
 
 ```sh
 make test    # Go tests
 make prove   # check the proofs (needs Lean, see proofs/lean-toolchain)
-make model   # compare the renderer with the model
+make model   # compare reading and rendering with the model
+make mutate  # break the code everywhere; the tests must notice (1 to 2 minutes)
+make fuzz    # feed the reader arbitrary text
 ```
 
 Lean is a development tool only. Users of sqlopt never need it.

@@ -1,0 +1,3 @@
+go test fuzz v1
+string("UPDATE A WHERE:A \xc2.\u00a0")
+int64(-80)

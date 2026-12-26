@@ -1,0 +1,14 @@
+# Changes that no test can notice, because the program still does the same.
+# Format: mutant # reason. "make mutate" fails if this list is wrong.
+
+query/compile.go compile: literal 0 + 1 # the query has no token, so the line of the header is reported either way
+query/compile.go inPosition: i >= 0 => > # token 0 starts the statement, so it is not the parenthesis of position(
+query/compile.go inPosition: m > i => >= # no token matches itself
+query/rules.go checkCTEs: w.lo <= r.pos => < # a relation is never the first token of a CTE, its name is
+query/rules.go checkCTEs: r.pos < w.hi => <= # w.hi is a comma, a parenthesis or a keyword, never a relation
+query/scope.go word: i >= 0 => > # token 0 starts the statement and is no word that is looked for
+query/scope.go clauses: literal 1 + 1 (8) # the word CONFLICT, which it skips, is no statement in parentheses
+query/scope.go clauses: literal 1 + 1 (9) # the first word after WINDOW is a name, which nothing reads
+query/scope.go analyze: s.lo <= lo => < # lo is inside parentheses, so it is never the first token of a condition
+query/scope.go analyze: lo < s.hi => <= # a condition ends at a keyword or a parenthesis, not inside a subquery
+query/scope.go nested: i < hi => <= # hi is a keyword or a closing parenthesis

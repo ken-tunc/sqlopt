@@ -1,0 +1,95 @@
+package query
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ken-tunc/sqlopt/internal/rt"
+)
+
+// Options say how to read a file and what to insist on.
+type Options struct {
+	Lex LexOptions
+	// Require maps a table to the column that every use of it must compare
+	// with a value. Tables are named without a schema; case does not matter.
+	Require map[string]string
+}
+
+// Query is one checked query.
+type Query struct {
+	Name   string
+	Kind   string // many, one or exec
+	Line   int
+	Params []string   // every value, in order of first use
+	Frags  []Fragment // Frags[0] stands for the query itself
+
+	c *compiler
+}
+
+// Fragment is a name chosen in Go.
+type Fragment struct {
+	Name   string
+	Line   int
+	Sort   bool
+	Fixed  bool  // a sort key whose direction is written in the SQL
+	Parent int   // fragment that must be selected first, 0 for none
+	Params []int // values passed when selecting it
+}
+
+// Parse reads a file and checks the rules of SPEC.md that need no database.
+func Parse(file, src string, o Options) ([]*Query, error) {
+	req := map[string]string{}
+	for table, column := range o.Require {
+		if strings.Contains(table, ".") {
+			return nil, fmt.Errorf("require: write %q without the schema; it applies to every schema", table)
+		}
+		table = strings.ToLower(table)
+		if old, ok := req[table]; ok && old != column {
+			return nil, fmt.Errorf("require: %q is listed twice with different columns; case does not matter", table)
+		}
+		req[table] = column
+	}
+	raws, err := lexFile(file, src, o.Lex)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]int{}
+	var qs []*Query
+	for _, raw := range raws {
+		if l := seen[raw.name]; l != 0 {
+			return nil, &Error{file, raw.line, raw.name, "a query with this name exists already"}
+		}
+		seen[raw.name] = raw.line
+		c, err := compile(file, raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, check := range []func() error{
+			func() error { return c.required(req) },
+			func() error { return c.upserts(req) },
+			c.guardWrites,
+		} {
+			if err := check(); err != nil {
+				return nil, err
+			}
+		}
+		q := &Query{Name: raw.name, Kind: raw.kind, Line: raw.line, Params: c.names, c: c}
+		for _, f := range c.frags {
+			q.Frags = append(q.Frags, Fragment{f.name, f.line, f.sort, f.fixed, f.parent, f.params})
+		}
+		qs = append(qs, q)
+	}
+	return qs, nil
+}
+
+// Template returns the form that package rt renders.
+func (q *Query) Template(placeholder string) *rt.Query { return q.c.query(placeholder) }
+
+// Written returns the SQL of the file without comments. It does not go
+// through the template.
+func (q *Query) Written(placeholder string) string { return q.c.written(placeholder) }
+
+// Explicit returns the template with every fragment selected and every
+// condition in parentheses. If the database reads it as the same statement
+// as Written, the fragments were cut at the right places.
+func (q *Query) Explicit(placeholder string) string { return q.c.explicit(placeholder) }

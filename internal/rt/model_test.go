@@ -1,14 +1,12 @@
 package rt
 
 import (
-	"bufio"
 	"fmt"
 	"math/rand"
-	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ken-tunc/sqlopt/internal/model"
 )
 
 type caseGen struct {
@@ -60,61 +58,10 @@ func (g *caseGen) list(b *strings.Builder, depth int, prefix string) Node {
 
 // TestAgainstModel compares Render with the Lean model (proofs/Oracle.lean).
 func TestAgainstModel(t *testing.T) {
-	bin := os.Getenv("SQLOPT_ORACLE")
-	if bin == "" {
-		t.Skip("SQLOPT_ORACLE is not set; see make oracle")
-	}
-	n := 200000
-	if s := os.Getenv("SQLOPT_CASES"); s != "" {
-		var err error
-		if n, err = strconv.Atoi(s); err != nil || n < 4 {
-			t.Fatalf("SQLOPT_CASES must be a number of at least 4, got %q", s)
-		}
-	}
-	for shard := 0; shard < 4; shard++ {
-		t.Run(fmt.Sprint(shard), func(t *testing.T) {
-			t.Parallel()
-			compareModel(t, bin, int64(shard)+1, n/4)
-		})
-	}
-}
-
-func compareModel(t *testing.T, bin string, seed int64, n int) {
-	cmd := exec.Command(bin)
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer cmd.Wait()
-	defer in.Close()
-	w, sc := bufio.NewWriter(in), bufio.NewScanner(out)
-	sc.Buffer(nil, 1<<20)
-	r := rand.New(rand.NewSource(seed))
-	const batch = 200
-	for done := 0; done < n; done += batch {
-		var lines, want []string
-		for i := 0; i < batch; i++ {
-			line, got := oneCase(t, r)
-			lines, want = append(lines, line), append(want, got)
-		}
-		w.WriteString(strings.Join(lines, "\n") + "\n")
-		w.Flush()
-		for i := range lines {
-			if !sc.Scan() {
-				t.Fatalf("model stopped: %v", sc.Err())
-			}
-			if sc.Text() != want[i] {
-				t.Fatalf("case  %s\nGo    %s\nmodel %s", lines[i], want[i], sc.Text())
-			}
-		}
-	}
+	model.Compare(t, 200000, func(r *rand.Rand) (string, string, bool) {
+		line, got := oneCase(t, r)
+		return line, got, true
+	})
 }
 
 func oneCase(t *testing.T, r *rand.Rand) (line, got string) {

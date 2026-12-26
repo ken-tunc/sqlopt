@@ -1,0 +1,3 @@
+go test fuzz v1
+string("UPDATE a SET\n--@opt A\n.,\n--@opt B\n!WHERE 00000:A000000000000000000000000")
+int64(-31)

@@ -1,0 +1,520 @@
+package query
+
+import (
+	"fmt"
+	"iter"
+)
+
+// tableRef is one relation in a FROM clause.
+type tableRef struct {
+	table    string // "" for a subquery or function
+	alias    string
+	pos      int  // index of the first token of the join (or of the relation)
+	nullable bool // on the nullable side of an outer join
+	outer    bool // joined with RIGHT or FULL: its ON does not filter
+	on       span // ON condition, empty when absent
+	renamed  bool // d(a, b): the columns have other names than in the table
+}
+
+type span struct{ lo, hi int }
+
+// arm is one SELECT (a UNION has several), UPDATE or DELETE.
+type arm struct {
+	parent *arm
+	kind   string // insert, update, delete or "" for the rest
+	lo     int
+	refs   []*tableRef
+	where  span
+	except bool   // on the right of an EXCEPT
+	target string // table of an INSERT or UPDATE OR REPLACE
+
+	conds     []span // WHERE, HAVING and ON conditions
+	condition bool   // inside one of the parent's conds
+	replace   bool   // INSERT or UPDATE OR REPLACE
+	as        string // alias of the INSERT target
+	updates   []span // WHERE of every DO UPDATE, empty when absent
+}
+
+// cte is one item of a WITH clause.
+type cte struct {
+	name string
+	span
+	marked bool // contains markers, directly or through another cte
+	or     bool // the same for markers on OR conditions
+}
+
+// insertTarget returns the table name after INSERT [OR x] INTO, and its alias.
+func (c *compiler) insertTarget(lo, hi int) (name, alias string) {
+	for i := range c.top(lo, hi) {
+		if c.word(i, "into") {
+			c.read[i+1] = true
+			name, i = c.dotted(i + 1)
+			if c.word(i, "as") {
+				return name, c.id(i + 1)
+			}
+			return name, name
+		}
+	}
+	return "", ""
+}
+
+type clause struct {
+	kw       string
+	lo, body int
+	hi       int
+}
+
+func (c *compiler) fail(tok int, f string, a ...any) error {
+	line := c.raw.line
+	if tok < len(c.toks) {
+		line = c.toks[tok].line
+	}
+	return &Error{c.file, line, c.raw.name, fmt.Sprintf(f, a...)}
+}
+
+// matchParens fills c.match for ( ) and [ ].
+func (c *compiler) matchParens() error {
+	c.match = make([]int, len(c.toks))
+	var st []int
+	for i, t := range c.toks {
+		c.match[i] = -1
+		switch t.text {
+		case "(", "[":
+			st = append(st, i)
+		case ")", "]":
+			want := map[string]string{")": "(", "]": "["}[t.text]
+			if len(st) == 0 || c.toks[st[len(st)-1]].text != want {
+				return c.fail(i, "unbalanced %q", t.text)
+			}
+			o := st[len(st)-1]
+			st = st[:len(st)-1]
+			c.match[o], c.match[i] = i, o
+		case ";":
+			return c.fail(i, "one statement per query")
+		}
+	}
+	if len(st) > 0 {
+		return c.fail(st[0], "unbalanced %q", c.toks[st[0]].text)
+	}
+	return nil
+}
+
+// top yields the tokens of [lo,hi) that are not in parentheses.
+func (c *compiler) top(lo, hi int) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for i := lo; i < hi; i++ {
+			if m := c.match[i]; m != -1 {
+				i = max(i, m) // never back, even if [lo,hi) is not balanced
+			} else if !yield(i) {
+				return
+			}
+		}
+	}
+}
+
+// keyword returns the word at i, or "" if it can only be a name there.
+func (c *compiler) keyword(i int) string {
+	if c.toks[i].kind != tWord || c.punct(i-1, ".") || c.word(i-1, "as") && c.keyword(i-1) == "as" {
+		return ""
+	}
+	return c.toks[i].id
+}
+
+// id returns the identifier at i, or "".
+func (c *compiler) id(i int) string {
+	if i >= len(c.toks) || c.toks[i].kind == tParam {
+		return ""
+	}
+	return c.toks[i].id
+}
+
+// dotted returns the last part of a name like schema.table and what follows.
+func (c *compiler) dotted(i int) (string, int) {
+	name := c.id(i)
+	for i++; c.punct(i, ".") && c.id(i+1) != ""; i += 2 {
+		name = c.id(i + 1)
+	}
+	return name, i
+}
+
+func (c *compiler) punct(i int, p string) bool {
+	return i >= 0 && i < len(c.toks) && c.toks[i].punct(p)
+}
+
+func (c *compiler) word(i int, w string) bool {
+	return i >= 0 && i < len(c.toks) && c.toks[i].is(w)
+}
+
+// isStatement reports whether token i opens parentheses around a statement.
+func (c *compiler) isStatement(i int) bool {
+	if !c.punct(i, "(") {
+		return false
+	}
+	if c.isStatement(i + 1) { // ((SELECT 1) UNION ...), but not ((SELECT 1) = 1)
+		switch next := c.match[i+1] + 1; c.toks[next].text {
+		case ")":
+			return true
+		default:
+			return setOps[c.keyword(next)] || afterStatement[c.keyword(next)]
+		}
+	}
+	return statements[c.keyword(i+1)]
+}
+
+var (
+	statements     = set("select", "with", "values", "insert", "update", "delete")
+	setOps         = set("union", "intersect", "except")
+	afterStatement = set("order", "limit", "offset", "fetch", "for")
+	// tails are the clauses in which sqlopt only copies.
+	tails = set("limit", "offset", "fetch", "for", "returning")
+)
+
+func set(words ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range words {
+		m[w] = true
+	}
+	return m
+}
+
+// clauses splits [lo,hi) at its clause keywords, ignoring parentheses.
+func (c *compiler) clauses(lo, hi int) []clause {
+	out := []clause{{lo: lo, body: lo, hi: hi}}
+	stmt, del := c.punct(lo, "("), false // (SELECT ...) FOR UPDATE
+	start := func(i, n int) {
+		out[len(out)-1].hi = i
+		out = append(out, clause{kw: c.toks[i].id, lo: i, body: i + n, hi: hi})
+	}
+	for i := range c.top(lo, hi) {
+		switch kw := c.keyword(i); {
+		case kw == "with":
+			if i == lo || out[len(out)-1].kw == "insert" { // INSERT INTO t WITH ... SELECT
+				start(i, 1)
+			}
+		case kw == "insert" || kw == "update" || kw == "delete":
+			if !stmt { // else FOR UPDATE, DO UPDATE
+				stmt, del = true, kw == "delete"
+				start(i, 1)
+			}
+		case kw == "select":
+			stmt = true
+			start(i, 1)
+		case kw == "from":
+			if !c.word(i-1, "distinct") || !c.word(i-2, "is") && !c.word(i-2, "not") {
+				start(i, 1)
+			}
+		case kw == "using":
+			if del { // DELETE FROM a USING b JOIN c USING (id)
+				del = false
+				start(i, 1)
+			}
+		case kw == "set":
+			switch out[len(out)-1].kw {
+			case "with": // SEARCH ... SET, CYCLE ... SET
+			case "from", "using": // an alias
+			default:
+				start(i, 1)
+			}
+		case kw == "where" || kw == "having" || tails[kw] || setOps[kw]:
+			start(i, 1)
+		case kw == "group" || kw == "order":
+			if c.word(i+1, "by") {
+				start(i, 2)
+			}
+		case kw == "on":
+			if c.word(i+1, "conflict") {
+				next, target := i+2, c.punct(i+2, "(")
+				if target {
+					next = c.match[next] + 1
+				}
+				if c.word(next, "on") || c.word(next, "do") || target && c.word(next, "where") { // else a column or a function
+					start(i, 1)
+				}
+			}
+		case kw == "window":
+			if c.word(i+2, "as") { // else an alias
+				start(i, 1)
+			}
+		}
+	}
+	return out
+}
+
+// analyze records every arm and relation below [lo,hi).
+func (c *compiler) analyze(lo, hi int, parent *arm) error {
+	a := &arm{parent: parent, lo: lo}
+	if parent != nil {
+		for _, s := range parent.conds {
+			a.condition = a.condition || s.lo <= lo && lo < s.hi
+		}
+	}
+	c.arms = append(c.arms, a)
+	conflict, update := false, false
+	for _, cl := range c.clauses(lo, hi) {
+		switch cl.kw {
+		case "insert":
+			a.kind = cl.kw
+			a.target, a.as = c.insertTarget(cl.body, cl.hi)
+			a.replace = c.word(cl.body+1, "replace")
+		case "delete":
+			a.kind = cl.kw
+		case "update":
+			a.kind = cl.kw
+			at := cl.body
+			if c.word(at, "or") { // UPDATE OR IGNORE t
+				a.replace = c.word(at+1, "replace")
+				at += 2
+			}
+			if _, err := c.relation(at, cl.hi, a, at); err != nil {
+				return err
+			}
+			if a.replace {
+				a.target = a.refs[0].table
+			}
+		case "from", "using":
+			if err := c.relations(cl.body, cl.hi, a); err != nil {
+				return err
+			}
+		case "with":
+			for _, it := range c.splitComma(cl.body, cl.hi) {
+				if c.word(it.lo, "recursive") {
+					it.lo++
+				}
+				if it.lo < it.hi && c.toks[it.lo].kind == tString { // SQLite reads a name here
+					return c.fail(it.lo, "write the name %s without single quotes", c.toks[it.lo].text)
+				}
+				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, marked: c.marked(it.lo, it.hi)})
+			}
+		case "on":
+			conflict, update = true, false
+			a.conds = append(a.conds, span{cl.body, cl.hi}) // may be the ON of a join with a function named conflict
+		case "set":
+			if update = conflict; update {
+				a.updates = append(a.updates, span{})
+			}
+		case "where":
+			w := span{cl.body, cl.hi}
+			a.conds = append(a.conds, w)
+			switch {
+			case update:
+				a.updates[len(a.updates)-1] = w
+			case !conflict: // else it belongs to the conflict target
+				a.where = w
+			}
+		case "having":
+			a.conds = append(a.conds, span{cl.body, cl.hi})
+		case "union", "intersect", "except":
+			// INTERSECT binds tighter than EXCEPT, so every later arm counts.
+			// ON CONFLICT of an INSERT comes after the last arm.
+			a = &arm{parent: parent, lo: cl.lo, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
+			c.arms = append(c.arms, a)
+			conflict, update = false, false
+		}
+		if err := c.nested(cl.body, cl.hi, a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nested analyzes the statements in parentheses inside [lo,hi).
+func (c *compiler) nested(lo, hi int, a *arm) error {
+	for i := lo; i < hi; i++ {
+		if c.isStatement(i) {
+			m := c.match[i]
+			if err := c.analyze(i+1, m, a); err != nil {
+				return err
+			}
+			i = m
+		}
+	}
+	return nil
+}
+
+var joinWords = set("natural", "inner", "left", "right", "full", "outer", "cross")
+
+// joinStarts returns the first token of every join in [lo,hi).
+func (c *compiler) joinStarts(lo, hi int) []int {
+	var out []int
+	for i := range c.top(lo, hi) {
+		if c.keyword(i) == "join" {
+			for joinWords[c.keyword(i-1)] {
+				i--
+			}
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func (c *compiler) relations(lo, hi int, a *arm) error {
+	starts := append(c.joinStarts(lo, hi), hi)
+	first := len(a.refs)
+	// segment reads one relation, its ON, and relations after commas.
+	segment := func(pos, rel, hi int) (on span, err error) {
+		rel, err = c.relation(rel, hi, a, pos)
+		if err != nil {
+			return on, err
+		}
+		for i := range c.top(rel, hi) {
+			switch {
+			case c.keyword(i) == "on":
+				on = span{i + 1, hi}
+			case c.punct(i, ","):
+				on.hi = min(on.hi, i)
+				if _, err := c.relation(i+1, hi, a, i+1); err != nil {
+					return on, err
+				}
+			}
+		}
+		return on, nil
+	}
+	if _, err := segment(lo, lo, starts[0]); err != nil {
+		return err
+	}
+	open := false // an earlier join has no condition yet
+	for k, s := range starts[:len(starts)-1] {
+		conds := 0
+		for i := range c.top(s, starts[k+1]) {
+			switch c.keyword(i) {
+			case "on", "using", "natural", "cross":
+				conds++
+			}
+		}
+		if open && conds > 1 && c.toks[s].mark == nil { // a LEFT JOIN b JOIN c ON ... ON ...; from rejects a marked one
+			return c.fail(s, "write the ON of every JOIN directly after it, or use parentheses")
+		}
+		open = open || conds == 0
+		left, right, j := false, false, s
+		for ; !c.word(j, "join"); j++ {
+			left = left || c.word(j, "left") || c.word(j, "full")
+			right = right || c.word(j, "right") || c.word(j, "full")
+		}
+		if left || right {
+			c.outer = append(c.outer, span{s, starts[k+1]})
+		}
+		if right {
+			c.outer = append(c.outer, span{lo, s})
+		}
+		before := len(a.refs)
+		on, err := segment(s, j+1, starts[k+1])
+		if err != nil {
+			return err
+		}
+		a.conds = append(a.conds, on)
+		a.refs[before].on, a.refs[before].outer = on, right
+		for i, r := range a.refs[first:] {
+			r.nullable = r.nullable || right && first+i < before || left && first+i >= before
+		}
+	}
+	return nil
+}
+
+// inOuter reports whether token i is in the ON of an outer join, or on a side
+// that can be NULL.
+func (c *compiler) inOuter(i int) bool {
+	for _, s := range c.outer {
+		if s.lo <= i && i < s.hi {
+			return true
+		}
+	}
+	return false
+}
+
+// relation parses one relation and its alias and returns where to read on.
+// pos is where the join, or else the relation, starts.
+func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
+	for c.word(i, "lateral") || c.word(i, "only") {
+		i++
+	}
+	r := &tableRef{pos: pos}
+	switch {
+	case i >= hi:
+		return i, c.fail(i-1, "relation expected")
+	case c.word(i-1, "only") && c.punct(i, "("): // ONLY (docs)
+		c.read[i+1] = true
+		name, end := c.dotted(i + 1)
+		if end != c.match[i] {
+			return i, c.fail(i, "one table expected in ONLY (...)")
+		}
+		r.table, r.alias, i = name, name, end+1
+	case c.isStatement(i):
+		i = c.match[i] + 1
+	case c.punct(i, "("): // (a JOIN b ON ...)
+		n := len(a.refs)
+		if err := c.relations(i+1, c.match[i], a); err != nil {
+			return i, err
+		}
+		for _, x := range a.refs[n:] {
+			x.pos = pos
+		}
+		return i, nil // the caller skips what is in parentheses
+	case c.id(i) == "":
+		return i, c.fail(i, "relation expected, found %q", c.toks[i].text)
+	default:
+		c.read[i] = true
+		r.table, i = c.dotted(i)
+		r.alias = r.table
+		if c.punct(i, "(") { // a function
+			r.table, i = "", c.match[i]+1
+			if c.word(i, "with") && c.word(i+1, "ordinality") {
+				i += 2
+			}
+		} else if i < hi && c.toks[i].text == "*" { // PostgreSQL: docs * AS d
+			i++
+		}
+	}
+	if c.word(i, "as") {
+		i++
+	} else if i >= hi || notAlias[c.keyword(i)] {
+		a.refs = append(a.refs, r)
+		return i, nil
+	}
+	if c.toks[i].kind == tString { // SQLite reads a name here
+		return i, c.fail(i, "write the name %s without single quotes", c.toks[i].text)
+	}
+	if id := c.id(i); id != "" {
+		r.alias = id
+		r.renamed = c.punct(i+1, "(")
+	}
+	a.refs = append(a.refs, r)
+	return i, nil
+}
+
+// notAlias are the words that can follow a relation without an alias.
+var notAlias = set("on", "using", "tablesample", "indexed", "not")
+
+type boolItem struct {
+	sep  int // index of the separator before the item, 0 for the first
+	span     // tokens of the item
+}
+
+// splitBool splits a condition at its top level AND/OR.
+// op is "", "and", "or" or "mixed".
+func (c *compiler) splitBool(lo, hi int) (items []boolItem, op string) {
+	cur := boolItem{span: span{lo, hi}}
+	cases, between := 0, false
+	for i := range c.top(lo, hi) {
+		switch kw := c.keyword(i); {
+		case kw == "case":
+			cases++
+		case kw == "end":
+			cases--
+		case cases > 0:
+		case kw == "between":
+			between = true
+		case kw == "and" && between:
+			between = false
+		case kw == "and" || kw == "or":
+			if op == "" {
+				op = kw
+			} else if op != kw {
+				op = "mixed"
+			}
+			cur.hi = i
+			items = append(items, cur)
+			cur = boolItem{sep: i, span: span{i + 1, hi}}
+		}
+	}
+	return append(items, cur), op
+}

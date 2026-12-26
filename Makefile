@@ -12,10 +12,20 @@ prove:
 	cd proofs && LEAN_PATH=build lean Axioms.lean > build/axioms.txt
 	diff proofs/axioms.expected proofs/build/axioms.txt
 
-# Compare the Go renderer with the proved model on random templates.
+# Compare Go with the proved model: the renderer on random templates, and
+# reading plus rendering on random SQL.
 model: prove
 	cd proofs && LEAN_PATH=build lean -c build/Oracle.c Oracle.lean
 	cd proofs && leanc -O2 -o build/oracle build/Spec.c build/Oracle.c
-	SQLOPT_ORACLE=$(CURDIR)/proofs/build/oracle SQLOPT_CASES=$(CASES) go test -count=1 -run TestAgainstModel -v ./internal/rt
+	SQLOPT_ORACLE=$(CURDIR)/proofs/build/oracle SQLOPT_CASES=$(CASES) go test -count=1 -run TestAgainstModel -v ./internal/rt ./internal/query
 
-.PHONY: test prove model
+# Break the code in one place at a time; the tests must notice every change.
+mutate:
+	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query
+
+# Look for input that crashes the reader or breaks a rule after rendering.
+FUZZTIME ?= 60s
+fuzz:
+	go test -run '^$$' -fuzz FuzzParse -fuzztime $(FUZZTIME) ./internal/query
+
+.PHONY: test prove model mutate fuzz
