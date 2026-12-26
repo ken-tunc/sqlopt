@@ -114,6 +114,15 @@ func Test(t *testing.T) {
 	if status, _, errs := sqlopt(dir, "lint"); status != 1 || !strings.Contains(errs, "reading the types of example.com/app/ok: "+at("ok/ok.go")+":6:47: undefined: nothing") {
 		t.Error(status, errs)
 	}
+	// But lint does not read what cannot use a transaction.
+	put(t, dir, "ok/ok.go", use("ok", "tx"))
+	put(t, dir, "overlay/x/x.go", "package unrelated\n")
+	put(t, dir, "overlay/overlay.json", `{"Replace": {"`+at("unrelated/x.go")+`": "`+at("overlay/x/x.go")+`"}}`)
+	put(t, dir, "unrelated/x.go", "package unrelated\n\nvar x int = nothing\n")
+	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
+		t.Error(errs)
+	}
+	put(t, dir, "unrelated/x.go", "package unrelated\n")
 	t.Setenv("GOFLAGS", "")
 	os.RemoveAll(at("overlay"))
 	put(t, dir, "ok/ok.go", use("ok", "tx"))
