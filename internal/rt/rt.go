@@ -153,8 +153,7 @@ type Pick struct {
 // every shape against the database, so what was checked is what runs.
 func Render(q *Query, on []bool, order []Pick) (string, []int, error) {
 	r := renderer{q: q, on: on, order: order, pos: make([]int, len(q.Params))}
-	for i := 1; i < len(q.Frags); i++ {
-		f := q.Frags[i]
+	for i, f := range q.Frags {
 		if on[i] && f.Parent != 0 && !on[f.Parent] {
 			return "", nil, fmt.Errorf("%s: %s needs %s", q.Name, f.Name, q.Frags[f.Parent].Name)
 		}
@@ -225,47 +224,48 @@ func (r *renderer) list(n *Node) {
 	sorted := false
 	for i := range n.Nodes {
 		it := &n.Nodes[i]
-		if it.Kind == Sort {
-			if sorted {
-				continue
-			}
-			sorted = true // chosen keys go where the first @sort key is written
-			for _, p := range r.order {
-				for j := range n.Nodes {
-					k := &n.Nodes[j]
-					if k.Kind != Sort || k.Frag != p.Frag {
-						continue
-					}
+		switch {
+		case it.Kind == Sort:
+			if !sorted { // chosen keys go where the first @sort key is written
+				for _, p := range r.order {
 					sep()
-					r.nodes(k.Nodes)
-					if !k.Fixed {
-						if p.Desc {
-							r.b.WriteString(" DESC")
-						} else {
-							r.b.WriteString(" ASC")
-						}
-					}
-					r.b.WriteString(k.Text)
+					r.sortKey(n, p)
 				}
 			}
-			continue
-		}
-		if it.Frag == 0 || r.on[it.Frag] {
+			sorted = true
+		case it.Frag == 0 || r.on[it.Frag]:
 			sep()
 			r.nodes(it.Nodes)
 		}
 	}
 	if count == 0 {
-		if n.Needed && r.err == nil {
+		if n.Needed {
 			r.err = fmt.Errorf("%s: select at least one value to set", r.q.Name)
 		}
 		r.b.WriteString(n.Empty)
 	}
 }
 
+func (r *renderer) sortKey(list *Node, p Pick) {
+	for _, k := range list.Nodes {
+		if k.Frag != p.Frag {
+			continue
+		}
+		r.nodes(k.Nodes)
+		switch {
+		case k.Fixed:
+		case p.Desc:
+			r.b.WriteString(" DESC")
+		default:
+			r.b.WriteString(" ASC")
+		}
+		r.b.WriteString(k.Text)
+	}
+}
+
 // All runs the query and scans every row.
 func All[T any](ctx context.Context, s *State, dest func(*T) []any) ([]T, error) {
-	return query(ctx, s, dest, -1)
+	return query(ctx, s, dest, 0)
 }
 
 // ErrTooManyRows is returned by One when the query matches several rows.
@@ -286,7 +286,7 @@ func One[T any](ctx context.Context, s *State, dest func(*T) []any) (T, error) {
 	return rows[0], nil
 }
 
-// query scans at most limit rows; a negative limit means all of them.
+// query scans limit rows, or all of them if limit is 0.
 func query[T any](ctx context.Context, s *State, dest func(*T) []any, limit int) ([]T, error) {
 	text, args, err := s.SQL()
 	if err != nil {
@@ -298,12 +298,14 @@ func query[T any](ctx context.Context, s *State, dest func(*T) []any, limit int)
 	}
 	defer rows.Close()
 	var out []T
-	for len(out) != limit && rows.Next() {
+	for rows.Next() {
 		var v T
 		if err := rows.Scan(dest(&v)...); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.q.Name, err)
 		}
-		out = append(out, v)
+		if out = append(out, v); len(out) == limit {
+			break
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.q.Name, err)

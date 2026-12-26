@@ -96,6 +96,10 @@ func TestRender(t *testing.T) {
 			s.OrderBy([]Order{NewOrder(s, 6, false)})
 			s.OrderBy([]Order{NewOrder(s, 5, true)})
 		}, "SELECT d.id FROM docs d WHERE d.org = $1 AND (FALSE) ORDER BY d.due ASC NULLS LAST, d.title DESC, d.id", []any{"org"}},
+		{"sort key of a selected JOIN", func(s *State) {
+			s.Select(1)
+			s.OrderBy([]Order{NewOrder(s, 7, false)})
+		}, "SELECT d.id FROM docs d JOIN favs f ON f.doc = d.id AND f.folder = $1 WHERE d.org = $2 AND (FALSE) ORDER BY f.added ASC, d.id", []any{nil, "org"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := start(nil)
@@ -141,7 +145,7 @@ func TestMisuseIsAnError(t *testing.T) {
 	} {
 		func() {
 			defer func() {
-				if recover() == nil {
+				if msg, _ := recover().(string); !strings.Contains(msg, "constructor") {
 					t.Errorf("%s on a nil state must panic: ignoring it would drop a condition", name)
 				}
 			}()
@@ -182,6 +186,7 @@ type fakeDB struct {
 	text string
 	args []driver.NamedValue
 	open int
+	read int // rows of the last query
 }
 
 func (f *fakeDB) Connect(context.Context) (driver.Conn, error) { return f, nil }
@@ -192,6 +197,7 @@ func (f *fakeDB) Close() error                                 { return nil }
 func (f *fakeDB) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	f.text, f.args = q, args
 	f.open++
+	f.read = 0
 	return &fakeRows{f: f}, nil
 }
 func (f *fakeDB) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
@@ -214,6 +220,7 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 		return io.EOF
 	}
 	r.i++
+	r.f.read = r.i
 	dest[0] = int64(r.i)
 	return nil
 }
@@ -248,6 +255,12 @@ func TestRun(t *testing.T) {
 			}
 			if v, err := One(ctx, start(db), id); !errors.Is(err, c.oneErr) || err == nil && v != 1 {
 				t.Errorf("One: %v, %v", v, err)
+			}
+			if f.read > 2 {
+				t.Errorf("One read %d rows; two are enough to know", f.read)
+			}
+			if _, err := All(ctx, start(db), func(v *struct{}) []any { return []any{v} }); err == nil && c.n > 0 {
+				t.Error("a value that does not fit must be an error")
 			}
 			if f.open != 0 {
 				t.Errorf("%d result sets left open", f.open)

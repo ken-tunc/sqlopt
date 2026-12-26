@@ -1,8 +1,8 @@
 # sqlopt specification
 
-This document defines the notation and what sqlopt guarantees. Rules marked
-*generator* are enforced when code is generated; the generator is not in this
-repository yet.
+This document defines the notation and what sqlopt guarantees. Whatever is
+marked *generator* needs the part that talks to the database and writes Go
+code, which is not in this repository yet.
 
 ## Notation
 
@@ -33,7 +33,10 @@ The file is valid SQL with every fragment present.
 - `ASC` or `DESC` written in the SQL fixes the direction. `NULLS FIRST` and
   `NULLS LAST` are kept.
 
-## Rejected at generation time (*generator*)
+## Rejected before any code is generated
+
+`internal/query` enforces G1 to G8, and G6 as far as aliases go. G9 and the
+check of every combination against the database are *generator*.
 
 | Rule | Without it |
 |---|---|
@@ -60,6 +63,22 @@ AND (
 
 Write the condition without a marker, or mark the whole group.
 
+Details that are easy to miss:
+
+- G3 also covers a common table expression that contains markers, directly or
+  through another one. It may be joined, but not used inside a condition or
+  after `EXCEPT`.
+- G4 covers JOINs too, and subqueries anywhere below the OR.
+- G5 counts every place where the name is used.
+- G7 accepts `column = :param`, or `column = column` of another listed table that
+  is filtered itself. It must be a condition of the SELECT that reads the table:
+  one inside `NOT EXISTS (...)` says nothing about the outer row. A condition in
+  the ON of an outer join filters only the side that can be NULL.
+- G7 on `INSERT ... ON CONFLICT DO UPDATE` needs a WHERE that compares the
+  existing row with a `:param` or with `excluded`. The conflicting row may belong
+  to another tenant.
+- When sqlopt cannot tell, it rejects.
+
 ## Properties
 
 `Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean). The model covers
@@ -80,12 +99,29 @@ The theorems are about the model. `make model` ties the Go renderer to it: both
 render the same random templates and must agree on the text, the sort keys and
 the order of the values.
 
+## How the rules are tested
+
+- Every rule has cases that must be rejected and neighbours that must pass.
+- Random conditions are read, rendered and compared with the Lean model
+  (`make model`). The same test decides independently whether the rules allow the
+  condition, and the reader has to agree.
+- Random statements are rendered for random selections. The result must be the
+  file without the unselected parts, and must pass G7 and G8 again.
+- `make fuzz` feeds arbitrary text: no crash, no endless loop, no lost token.
+- `make mutate` breaks the code in one place at a time. The tests must notice
+  every change, except those listed with a reason in
+  [internal/mutate/equivalent.txt](internal/mutate/equivalent.txt).
+
 ## Not guaranteed
 
 - That the SQL says what you meant.
 - That a forgotten filter outside a permission group keeps the result small.
   Only required conditions are always there.
 - Conditions hidden in views and database functions.
+- That less data in a subquery means fewer rows, if the query looks for what is
+  missing. With a permission group inside `LEFT JOIN (...) x ... WHERE x.id IS NULL`,
+  forgetting the permission returns more rows. Conditions are checked for this
+  (G3); a joined subquery, or a value computed in a select list, is not.
 - Anything if the configuration or CI checks are switched off. Protect both with
   a required review.
 
