@@ -50,9 +50,13 @@ func (db *DB) Check(ctx context.Context) error {
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back
-// otherwise.
-func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := db.pool.BeginTx(ctx, nil)
+// otherwise. Without options, the defaults of the database apply.
+func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) error {
+	opts, err := rt.TxOptions(options, txOptions)
+	if err != nil {
+		return err
+	}
+	tx, err := db.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -61,4 +65,30 @@ func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// TxOption is a setting for one transaction, passed to DB.Tx. It is one of the
+// constants below; anything else is an error before the transaction starts.
+type TxOption string
+
+// Every TxOption there is.
+const (
+	// ReadOnly makes the database refuse every write. Alone, it takes no lock before
+	// the first query, and never the one for writing.
+	ReadOnly TxOption = "ReadOnly"
+
+	// Immediate takes the lock for writing at the start, so that no other
+	// transaction can write until the end. It is the default, unless the DSN sets
+	// _txlock or the transaction is ReadOnly.
+	Immediate TxOption = "Immediate"
+
+	// Exclusive also keeps others from reading. In WAL mode it is the same as
+	// Immediate.
+	Exclusive TxOption = "Exclusive"
+)
+
+var txOptions = map[TxOption]sql.TxOptions{
+	ReadOnly:  {ReadOnly: true},
+	Immediate: {Isolation: sql.LevelSerializable},
+	Exclusive: {Isolation: sql.LevelLinearizable},
 }

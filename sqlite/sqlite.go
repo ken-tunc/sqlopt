@@ -33,6 +33,21 @@ func (Dialect) Driver() (name, pkg, module string) {
 	return "sqlite3", "github.com/ncruces/go-sqlite3/driver", "github.com/ncruces/go-sqlite3"
 }
 
+// TxOptions implements check.Dialect. The transactions of SQLite are always
+// serializable. What can be chosen is when they lock the database, so the names
+// are those of SQLite.
+func (Dialect) TxOptions() []check.TxOption {
+	return []check.TxOption{
+		{Name: "ReadOnly", Value: "ReadOnly: true", Doc: `ReadOnly makes the database refuse every write. Alone, it takes no lock before
+the first query, and never the one for writing.`},
+		{Name: "Immediate", Value: "Isolation: sql.LevelSerializable", Doc: `Immediate takes the lock for writing at the start, so that no other
+transaction can write until the end. It is the default, unless the DSN sets
+_txlock or the transaction is ReadOnly.`},
+		{Name: "Exclusive", Value: "Isolation: sql.LevelLinearizable", Doc: `Exclusive also keeps others from reading. In WAL mode it is the same as
+Immediate.`},
+	}
+}
+
 type session struct {
 	conn *sqlite3.Conn
 	cat  *schema.Catalog

@@ -318,6 +318,39 @@ func TestBytes(t *testing.T) {
 	}
 }
 
+func TestTxOptions(t *testing.T) {
+	type option string
+	known := map[option]sql.TxOptions{
+		"ReadOnly": {ReadOnly: true}, "Low": {Isolation: sql.LevelReadCommitted}, "High": {Isolation: sql.LevelSerializable}, "Both": {Isolation: sql.LevelSerializable, ReadOnly: true},
+	}
+	for _, c := range []struct {
+		options []option
+		want    sql.TxOptions
+		err     string
+	}{
+		{nil, sql.TxOptions{}, ""},
+		{[]option{"ReadOnly"}, sql.TxOptions{ReadOnly: true}, ""},
+		{[]option{"High"}, sql.TxOptions{Isolation: sql.LevelSerializable}, ""},
+		{[]option{"ReadOnly", "High"}, sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true}, ""},
+		{[]option{"High", "ReadOnly", "High"}, sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true}, ""},
+		{[]option{"Both"}, sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true}, ""},
+		{[]option{"Low", "ReadOnly", "High"}, sql.TxOptions{}, "cannot be both Low and High"},
+		{[]option{"High", "Low"}, sql.TxOptions{}, "cannot be both High and Low"},
+		{[]option{""}, sql.TxOptions{}, `"" is not a transaction option`},
+		{[]option{"High", "read only"}, sql.TxOptions{}, `"read only" is not a transaction option`},
+	} {
+		got, err := TxOptions(c.options, known)
+		switch {
+		case c.err != "":
+			if err == nil || !strings.Contains(err.Error(), c.err) || got != nil {
+				t.Errorf("%q: %v, %v", c.options, got, err)
+			}
+		case err != nil || *got != c.want:
+			t.Errorf("%q: %v, %v", c.options, got, err)
+		}
+	}
+}
+
 func TestCheck(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeDB{}

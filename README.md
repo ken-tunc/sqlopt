@@ -39,6 +39,16 @@ docs, err := q.All(ctx)
 `orgID` is an `OrgID` and `folderID` a `FolderID`: types that sqlopt generates, so
 that swapped arguments do not compile.
 
+A transaction takes options, such as the isolation level:
+
+```go
+err := db.Tx(ctx, func(tx *gen.Tx) error {
+	// tx has the same queries as db
+}, gen.Serializable, gen.ReadOnly)
+```
+
+Each database has [its own](SPEC.md#transactions).
+
 [examples/postgres](examples/postgres) and [examples/sqlite](examples/sqlite) are
 complete projects.
 

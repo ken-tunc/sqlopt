@@ -77,7 +77,10 @@ func results(t *testing.T, sql string, cols map[string][]schema.Column, types ma
 }
 
 func input(files ...File) Input {
-	return Input{Package: "gen", Import: "example.com/app/gen", Driver: "pgx", DriverPkg: "embed", Placeholder: "$", Catalog: catalog(), IDs: ids, Files: files}
+	return Input{Package: "gen", Import: "example.com/app/gen", Driver: "pgx", DriverPkg: "embed", Placeholder: "$", Catalog: catalog(), IDs: ids, Files: files, TxOptions: []check.TxOption{
+		{Name: "ReadOnly", Value: "ReadOnly: true", Doc: "ReadOnly is one\nof two."},
+		{Name: "Serializable", Value: "Isolation: sql.LevelSerializable", Doc: "Serializable is the other."},
+	}}
 }
 
 const queries = `
@@ -269,6 +272,9 @@ func TestErrors(t *testing.T) {
 		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "db" }, ""},
 		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "Queries" }, ""},
 		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "DB" }, "DB is needed by sqlopt itself and by the table DB"},
+		{"option type", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "tx_options" }, "TxOption is needed by sqlopt itself and by the table tx_options"},
+		{"option", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "serializable" }, "Serializable is needed by sqlopt itself and by the table serializable"},
+		{"option of another database", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "exclusive" }, ""},
 		{"enum value", "", nil, func(in *Input) { in.Catalog.Enums[0].Values = []string{"a b", "a_b"} }, "MoodAB is needed by the enum mood and by the enum mood"},
 		{"enum name", "", nil, func(in *Input) { in.Catalog.Enums[0].Name = "Tx" }, "Tx is needed by sqlopt itself and by the enum Tx"},
 		{"ID type", "", nil, func(in *Input) { in.IDs = schema.IDs{"docs.id": "Mood"} }, "Mood is needed by the key docs.id and by the enum mood"},
