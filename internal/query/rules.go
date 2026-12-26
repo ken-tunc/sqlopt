@@ -169,7 +169,7 @@ func (c *compiler) reused(a *arm, at int, single bool, has func(table, column st
 	end := c.splitComma(cl.body, cl.hi)[k].hi - 1
 	// Without an alias this is the end of the value, which does no harm.
 	alias := c.id(end)
-	if t := c.toks[end]; c.bare && t.kind == tString { // SQLite reads a name in AS 'k'
+	if t := c.toks[end]; t.kind == tString { // SQLite reads a name in AS 'k'
 		alias = strings.ToLower(strings.ReplaceAll(t.text[1:len(t.text)-1], "''", "'"))
 	}
 	if slices.ContainsFunc(before[:k], func(it boolItem) bool { return c.toks[it.hi-1].text == "*" }) {

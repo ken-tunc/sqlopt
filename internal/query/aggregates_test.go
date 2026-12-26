@@ -120,6 +120,7 @@ func TestAggregates(t *testing.T) {
 		{"SELECT 1 FROM (SELECT count AS n, count.id, s.count.id FROM u x WHERE G) z", ""},
 		// A value of the result that something else reads again.
 		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "GROUP BY cannot be next to"},
+		{"SELECT (SELECT count(*) FROM u x WHERE G) AS k, count(*) FROM t HAVING count(*) > 1", ""},
 		{"SELECT set, values, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY set, values, k", "GROUP BY cannot be next to"},
 		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t UNION SELECT t.a FROM t GROUP BY 1", ""},
 		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t, f(k)", ""}, // a column in PostgreSQL
@@ -211,6 +212,8 @@ func TestNamesOfSQLite(t *testing.T) {
 		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE k = 0":         false,
 		"SELECT (SELECT x.n FROM u x WHERE G) 'K''s' FROM t WHERE \"k's\" = 0":   false,
 		"SELECT (SELECT x.n FROM u x WHERE G) AS 'k' FROM t WHERE t.a = 'k'":     true,
+		"SELECT values, (SELECT x.n FROM u x WHERE G) AS k FROM t WHERE k = 0":   false,
+		"SELECT (SELECT x.n FROM u x WHERE G) + 1 FROM t WHERE 1 = t.a":          true,
 		value + "ORDER BY k":                                                     true,
 		"SELECT (SELECT x.n FROM u x WHERE G) AS n FROM t WHERE n = 0":           true, // the column t.n
 		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING k < 3":   false,
