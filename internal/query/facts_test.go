@@ -119,6 +119,7 @@ func TestUses(t *testing.T) {
 		{"INSERT INTO a (id, x) VALUES (:p, :q), (:r::int, 1), (f(:s), 1 + :t), (:u + 1, -:v)", "a.id! a.x! a.id! - - - -"},
 		{"INSERT INTO s.a AS z (id) OVERRIDING SYSTEM VALUE VALUES (:p) RETURNING id", "a.id!"},
 		{"INSERT INTO a (id) VALUES (1, :p)", "-"},
+		{"INSERT INTO a (x['k'], id) VALUES (:p, :q)", "-! a.id!"},
 		{"INSERT INTO a VALUES (:p)", "-"},
 		{"INSERT INTO a (id) VALUES :p, (:q)", "- -"},
 		{"INSERT INTO a (id) SELECT :p", "-"},

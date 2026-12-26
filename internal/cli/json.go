@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ken-tunc/sqlopt/internal/schema"
 )
@@ -31,7 +32,7 @@ func findTypes(cfg *Config, docs schema.Docs) error {
 			}
 			pkgs[t.Import] = p
 		}
-		if why, ok := p.types[t.Name]; !ok || why != "" {
+		if why, ok := p.why(t.Name); !ok || why != "" {
 			if !ok {
 				why = "the package has no such type"
 			}
@@ -46,9 +47,27 @@ func findTypes(cfg *Config, docs schema.Docs) error {
 type goPackage struct {
 	name  string
 	types map[string]string // name -> why it cannot be used, or ""
+	same  map[string]string // name -> the type of the package that it is defined as
+}
+
+// why tells why a type cannot be used, or "". ok is false if there is no such type.
+func (p *goPackage) why(name string) (why string, ok bool) {
+	why, ok = p.types[name]
+	for range p.same { // not longer, if types are defined in a circle
+		if name = p.same[name]; p.types[name] != "" {
+			return p.types[name], ok
+		}
+	}
+	return why, ok
 }
 
 func loadPackage(cfg *Config, path string) (*goPackage, error) {
+	dirs := strings.Split(path, "/")
+	for i, d := range dirs {
+		if parent := strings.Join(dirs[:i], "/"); d == "internal" && !within(cfg.Import, parent) {
+			return nil, fmt.Errorf("the generated package %s cannot import an internal package from there", cfg.Import)
+		}
+	}
 	// With -e, because the generated package may not exist yet, or not compile.
 	cmd := exec.Command("go", "list", "-e", "-deps", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,DepOnly,Error", "--", path)
 	cmd.Dir = cfg.dir
@@ -56,7 +75,7 @@ func loadPackage(cfg *Config, path string) (*goPackage, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &goPackage{types: map[string]string{}}
+	p := &goPackage{types: map[string]string{}, same: map[string]string{}}
 	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
 		var l struct {
 			ImportPath, Name, Dir string
@@ -78,6 +97,8 @@ func loadPackage(cfg *Config, path string) (*goPackage, error) {
 			return nil, errors.New(l.Error.Err)
 		case l.Name == "main":
 			return nil, errors.New("package main cannot be imported")
+		case l.ImportPath != path: // ./docmeta, or a pattern
+			return nil, fmt.Errorf("%s is not an import path; write %s", path, l.ImportPath)
 		}
 		p.name = l.Name
 		for _, name := range slices.Concat(l.GoFiles, l.CgoFiles) {
@@ -110,6 +131,9 @@ func (p *goPackage) read(file string) error {
 				why = "it is an interface, which cannot be read"
 			}
 			p.types[t.Name.Name] = why
+			if id, ok := t.Type.(*ast.Ident); ok {
+				p.same[t.Name.Name] = id.Name
+			}
 		}
 	}
 	return nil

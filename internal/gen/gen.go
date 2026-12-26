@@ -169,7 +169,7 @@ func (g *generator) doc(p *page, t schema.GoType) string {
 	g.docs = true
 	name := g.name(t)
 	p.imports[t.Import] = name
-	if name == path.Base(t.Import) {
+	if name == t.Package && name == path.Base(t.Import) {
 		p.imports[t.Import] = ""
 	}
 	return name + "." + t.Name

@@ -322,7 +322,7 @@ SELECT 1`,
 			"Plain": {{Name: "n", Type: number, NotNull: true}}},
 		map[string]check.Value{"a": {Type: data, Doc: schema.GoType{Import: "example.com/app/meta", Package: "meta", Name: "Meta"}},
 			"meta": {Type: data, Null: true, Doc: schema.GoType{Import: "example.com/app/other/meta", Package: "meta", Name: "Meta"}}, "rt": {Type: data}})})
-	in.Catalog.Tables[0].Columns = append(in.Catalog.Tables[0].Columns, col("m1", data), col("m2", data), col("m3", data), col("m4", data), col("m5", data), col("m6", data))
+	in.Catalog.Tables[0].Columns = append(in.Catalog.Tables[0].Columns, col("m1", data), col("m2", data), col("m3", data), col("m4", data), col("m5", data), col("m6", data), col("m7", data))
 	for i := range in.Catalog.Tables[0].Columns {
 		in.Catalog.Tables[0].Columns[i].Table = "docs"
 	}
@@ -334,6 +334,7 @@ SELECT 1`,
 		"docs.m4":   {Import: "example.com/app/v3", Package: "queryQ", Name: "Meta"},
 		"docs.m5":   {Import: "time", Package: "time", Name: "Time"},
 		"docs.m6":   {Import: "example.com/app/go-x", Package: "x", Name: "Meta"},
+		"docs.m7":   {Import: "example.com/app/meta3", Package: "meta", Name: "Meta"}, // gets the name of its directory
 	}
 	files, err := Generate(in)
 	if err != nil {
@@ -342,8 +343,8 @@ SELECT 1`,
 	words := func(name string) string { return strings.Join(strings.Fields(string(files[name])), " ") }
 	for _, want := range []string{
 		` "example.com/app/meta" `, ` meta2 "example.com/app/other/meta" `, ` rt2 "example.com/app/rt" `, ` json "example.com/app/v2" `,
-		` json2 "example.com/app/v3" `, ` x "example.com/app/go-x" `, ` "time" `,
-		"Data *meta.Meta", "M1 meta2.Meta M2 rt2.Meta M3 json.Meta M4 json2.Meta M5 time.Time M6 x.Meta }",
+		` json2 "example.com/app/v3" `, ` x "example.com/app/go-x" `, ` meta3 "example.com/app/meta3" `, ` "time" `,
+		"Data *meta.Meta", "M1 meta2.Meta M2 rt2.Meta M3 json.Meta M4 json2.Meta M5 time.Time M6 x.Meta M7 meta3.Meta }",
 	} {
 		if !strings.Contains(words("models.go"), want) {
 			t.Errorf("no %q in %s", want, files["models.go"])
@@ -362,8 +363,8 @@ SELECT 1`,
 			t.Errorf("no %q in %s", want, files["q_sql.go"])
 		}
 	}
-	for _, p := range []string{"meta", "other/meta", "rt", "v2", "v3", "go-x"} {
-		name := map[string]string{"meta": "meta", "other/meta": "meta", "rt": "rt", "v2": "string", "v3": "queryQ", "go-x": "x"}[p]
+	for _, p := range []string{"meta", "other/meta", "rt", "v2", "v3", "go-x", "meta3"} {
+		name := map[string]string{"meta": "meta", "other/meta": "meta", "rt": "rt", "v2": "string", "v3": "queryQ", "go-x": "x", "meta3": "meta"}[p]
 		files["../"+p+"/x.go"] = []byte("package " + name + "\n\ntype Meta struct{ A int }\n")
 	}
 	vet(t, files)

@@ -198,7 +198,10 @@ What this does not guarantee:
 - That every document stored has the type. sqlopt does not see that a value is stored if
   an expression is around it, as in `SET meta = coalesce(:meta, meta)`,
   `SET (meta, title) = (:meta, :title)` or `INSERT ... SELECT :meta`. The value is `[]byte`
-  then. A view has columns of its own, which need their own entries to have a type.
+  then.
+- That a column of a view has the type. In PostgreSQL, it needs an entry of its own. In
+  SQLite, a query that reads the view gets the type of the column behind it; an entry for
+  the view counts only for the struct of the view and for values stored through it.
 - That a missing field is noticed, or `null` in a field. Go leaves the field empty.
 - That a number keeps digits that its Go type cannot hold, such as those of a long
   decimal in a `float64`.

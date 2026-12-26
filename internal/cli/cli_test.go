@@ -360,7 +360,7 @@ func TestJSON(t *testing.T) {
 	setting := func(types string) string { return config + `, "json": {` + types + `}}` }
 	files := map[string]string{
 		"docmeta/a.go":      "package docmeta\n\nimport _ \"os\"\n\nvar X int\n\nfunc F() {}\n\ntype (\n\tA struct{}\n\tMeta = A\n)\n",
-		"docmeta/b.go":      "package docmeta\n\ntype List[T any] struct{ X T }\n\ntype Any interface{}\n",
+		"docmeta/b.go":      "package docmeta\n\ntype List[T any] struct{ X T }\n\ntype Any interface{}\n\ntype (\n\tFar = Near\n\tNear Any\n)\n",
 		"docmeta/a_test.go": "package docmeta\n\ntype InTest struct{}\n",
 		"cyclic/a.go":       "package cyclic\n\nimport \"example.com/app/deep\"\n\ntype Meta struct{ ID deep.ID }\n",
 		"deep/a.go":         "package deep\n\nimport \"example.com/app/gen\"\n\ntype ID = gen.DocID\n",
@@ -368,6 +368,8 @@ func TestJSON(t *testing.T) {
 		"broken/a.go":       "package broken\n\ntype Meta struct{\n",
 		"go-meta/a.go":      "package other\n\ntype Meta struct{}\n",
 		"empty/a.txt":       "",
+		"internal/m/a.go":   "package m\n\ntype Meta struct{}\n",
+		"x/internal/m/a.go": "package m\n\ntype Meta struct{}\n",
 	}
 	for _, c := range []struct{ types, want string }{ // want is "" for success
 		{`"docs.meta": "example.com/app/docmeta.Meta"`, ""},
@@ -383,8 +385,13 @@ func TestJSON(t *testing.T) {
 		{`"docs.meta": "example.com/app/docmeta.InTest"`, "the package has no such type"},
 		{`"docs.meta": "example.com/app/docmeta.List"`, "it is generic"},
 		{`"docs.meta": "example.com/app/docmeta.Any"`, "it is an interface"},
+		{`"docs.meta": "example.com/app/docmeta.Near"`, "it is an interface"},
+		{`"docs.meta": "example.com/app/docmeta.Far"`, "it is an interface"},
+		{`"docs.meta": "example.com/app/internal/m.Meta"`, ""},
+		{`"docs.meta": "example.com/app/x/internal/m.Meta"`, "example.com/app/gen cannot import an internal package from there"},
 		{`"docs.meta": "example.com/app/nowhere.Meta"`, "json: type example.com/app/nowhere.Meta of docs.meta: "},
 		{`"docs.meta": "example.com/app/empty.Meta"`, "no required module provides package"},
+		{`"docs.meta": "./docmeta.Meta"`, "./docmeta is not an import path; write example.com/app/docmeta"},
 		{`"docs.meta": "example.com/app/cmd.Meta"`, "package main cannot be imported"},
 		{`"docs.meta": "example.com/app/broken.Meta"`, "broken/a.go:"},
 		{`"docs.meta": "example.com/app/cyclic.Meta"`, "its package uses the generated package example.com/app/gen"},

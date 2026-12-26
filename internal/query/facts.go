@@ -568,7 +568,11 @@ func (c *compiler) values(table string, cl clause, add func(table, column string
 			return
 		case c.punct(i, "("):
 			for _, it := range c.splitComma(i+1, c.match[i]) {
-				columns = append(columns, c.id(it.lo))
+				name := ""
+				if it.hi == it.lo+1 { // else a part of a column, as in meta['author']
+					name = c.id(it.lo)
+				}
+				columns = append(columns, name)
 			}
 		}
 	}
