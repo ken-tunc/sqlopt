@@ -117,6 +117,24 @@ jobs:
             test "$(cd $dir && go list -m -f '{{if not (or .Main .Indirect .Replace)}}{{.Path}}{{end}}' all | sort -u | xargs)" = "github.com/jackc/pgx/v5"
           done
 
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: make sqlite
+      - name: The driver is the only dependency
+        run: |
+          for dir in sqlite examples/sqlite; do
+            test "$(cd $dir && go list -m -f '{{if not (or .Main .Indirect .Replace)}}{{.Path}}{{end}}' all | sort -u | xargs)" = "github.com/ncruces/go-sqlite3"
+          done
+      - run: make mutate-sqlite
+
   mutate-postgres:
     runs-on: ubuntu-latest
     services:

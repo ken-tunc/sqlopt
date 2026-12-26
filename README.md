@@ -2,8 +2,8 @@
 
 Plain SQL files, optional parts, typed Go code.
 
-> **Status: early development.** PostgreSQL works. There is no release yet, and
-> names may still change. SQLite comes next.
+> **Status: early development.** PostgreSQL and SQLite work. There is no
+> release yet, and names may still change.
 
 You write SQL that runs as it is. A comment marks what is optional:
 
@@ -39,7 +39,8 @@ docs, err := q.All(ctx)
 `orgID` is an `OrgID` and `folderID` a `FolderID`: types that sqlopt generates, so
 that swapped arguments do not compile.
 
-[examples/postgres](examples/postgres) is a complete project.
+[examples/postgres](examples/postgres) and [examples/sqlite](examples/sqlite) are
+complete projects.
 
 ## Usage
 
@@ -74,6 +75,10 @@ sqlopt-postgres check  # for CI: is the code up to date, does Go code bypass it?
 removes afterwards. Until the first release, build the command from a clone:
 `cd postgres && go build ./cmd/sqlopt-postgres`.
 
+For SQLite, use `sqlopt-sqlite` from the directory `sqlite`. It needs no server and
+no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
+[SPEC.md](SPEC.md#sqlite) has the details.
+
 Protect `sqlopt.json` and the CI configuration with a required review. They are
 what an author, human or AI, would have to change to get around the checks.
 
@@ -91,8 +96,8 @@ what an author, human or AI, would have to change to get around the checks.
 
 [SPEC.md](SPEC.md) lists the rules and the properties they give. The selection
 rules are modelled and proved in Lean ([proofs/](proofs)), and the Go renderer is
-compared with that model on random queries. Random queries also run on a real
-PostgreSQL, and mutation tests check the tests.
+compared with that model on random queries. Random queries also run on real
+databases, and mutation tests check the tests.
 
 ```sh
 make test    # Go tests
@@ -100,6 +105,9 @@ make prove   # check the proofs (needs Lean, see proofs/lean-toolchain)
 make model   # compare reading and rendering with the model
 make mutate  # break the code everywhere; the tests must notice (1 to 2 minutes)
 make fuzz    # feed the reader arbitrary text
+
+make sqlite  # everything for SQLite, and the example
+make mutate-sqlite
 
 # With SQLOPT_DSN set:
 make postgres         # everything that needs a database, and the example

@@ -77,7 +77,7 @@ func (f *fake) Tables(context.Context, string, []schema.Type) ([]string, error) 
 	return f.tables, f.noTables
 }
 
-func run(t *testing.T, f *fake, kind, sql string) (*Result, error) {
+func run(t *testing.T, f Session, kind, sql string) (*Result, error) {
 	t.Helper()
 	lines := strings.Split(sql, "\n")
 	for i, l := range lines {
@@ -86,12 +86,16 @@ func run(t *testing.T, f *fake, kind, sql string) (*Result, error) {
 		}
 	}
 	require := map[string]string{"docs": "org", "mine": "org"}
+	var sampled []string
+	if f, ok := f.(*fake); ok {
+		sampled = f.sampled
+	}
 	qs, err := query.Parse("q.sql", "\n-- name: Q :"+kind+"\n"+strings.Join(lines, "\n"), query.Options{Require: require})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Query(context.Background(), f, "q.sql", qs[0], Options{
-		Placeholder: "$", Require: require, Sampled: f.sampled,
+		Placeholder: "$", Require: require, Sampled: sampled,
 		IDs: schema.IDs{"docs.id": "DocID", "docs.org": "OrgID", "docs.owner": "UserID", "users.id": "UserID", "docs.up": "DocID"},
 	})
 }
@@ -340,5 +344,101 @@ func TestPairs(t *testing.T) {
 	}
 	if _, complete := every(q, 16); !complete {
 		t.Error("16 selections are not more than 16")
+	}
+}
+
+// untyped is a fake database that knows no types, except those of columns.
+type untyped struct{ fake }
+
+func (*untyped) TypeNamed(name string) schema.Type {
+	return map[string]schema.Type{"": {}, "integer": number, "small": small, "text": text, "point": point, "boolean": {DB: "bool", Go: "bool"}}[name]
+}
+
+func TestInfer(t *testing.T) {
+	n := column("", "n", schema.Type{}, false)
+	for _, c := range []struct {
+		sql     string
+		params  int
+		columns []schema.Column
+		want    string // an error, or the types of values and columns
+	}{
+		{"SELECT id FROM docs WHERE org = :a", 1, id, "bigint OrgID, -> docs.id bigint true"},
+		{"SELECT id FROM docs WHERE org = :a", 2, id, "the database finds 2 values, but sqlopt 1"},
+		{"SELECT CAST(id AS integer) AS n FROM users WHERE id = CAST(:a AS small)", 1, []schema.Column{n}, "integer , -> .n bigint false"},
+		{"SELECT id FROM docs WHERE org = :a AND note LIKE :b LIMIT :c", 3, id, "bigint OrgID, text , bigint , -> docs.id bigint true"},
+		{"SELECT id FROM docs WHERE org = :a AND f(:a) AND f(:b) AND note = :b", 2, id, "bigint OrgID, text , -> docs.id bigint true"},
+		{"SELECT id FROM docs\nWHERE org = :a\nAND f(:b)", 2, id, "q.sql:5: Q: cannot tell the type of :b; write CAST(:b AS TEXT)"},
+		{"SELECT id FROM docs WHERE org = :a\nAND note = :a", 1, id, "q.sql:4: Q: :a is used as bigint and as text; use two values"},
+		{"SELECT id FROM docs WHERE org = :a AND CAST(:b AS point)", 2, id, ":b has type point, which is not supported"},
+		{"SELECT id FROM docs WHERE org = :a AND CAST(:b AS other)", 2, id, "cannot tell the type of :b"},
+		{"SELECT id + 1 AS n FROM docs WHERE org = :a", 1, []schema.Column{n}, "cannot tell the type of column n; write CAST"},
+		{"SELECT CAST(id AS point) AS n FROM docs WHERE org = :a", 1, []schema.Column{n}, "column n has type point"},
+		{"SELECT count(*) FROM docs WHERE org = :a", 1, []schema.Column{column("", "count(*)", schema.Type{}, false)}, "column count(*) has no name"},
+		{"SELECT count(*) AS größe_2 FROM docs WHERE org = :a", 1, []schema.Column{column("", "größe_2", schema.Type{}, false)}, "bigint OrgID, -> .größe_2 bigint true"},
+		{"SELECT count(*) AS \"2 b\" FROM docs WHERE org = :a", 1, []schema.Column{column("", "2 b", schema.Type{}, false)}, "column 2 b has no name"},
+		{"SELECT id FROM docs WHERE org = :a", 1, []schema.Column{column("docs", "my id", number, true)}, "bigint OrgID, -> docs.my id bigint true"},
+		{"SELECT id FROM users UNION SELECT id FROM docs WHERE org = :a", 1, id, "cannot tell the type of column id"},
+		{"SELECT CAST(id AS text) AS id FROM users UNION SELECT CAST(id AS text) FROM docs WHERE org = :a", 1, id, "bigint OrgID, -> .id text false"},
+	} {
+		f := &untyped{fake{params: make([]schema.Type, c.params), columns: c.columns}}
+		f.describe = func(string) (*Desc, error) {
+			return &Desc{Params: make([]schema.Type, c.params), Columns: slices.Clone(c.columns)}, nil
+		}
+		r, err := run(t, f, "many", c.sql)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		} else {
+			for _, v := range r.Values {
+				got += v.Type.DB + " " + v.ID + ", "
+			}
+			got += "->"
+			for _, col := range r.Columns {
+				got += fmt.Sprintf(" %s.%s %s %t", col.Table, col.Name, col.Type.DB, col.NotNull)
+			}
+		}
+		if got != c.want && (err == nil || !strings.Contains(got, c.want)) {
+			t.Errorf("%s\ngot  %s\nwant %s", c.sql, got, c.want)
+		}
+	}
+}
+
+// TestShadowedView checks who decides which views a query reads: the database,
+// and for one like SQLite, which can miss a view, the text as well.
+func TestShadowedView(t *testing.T) {
+	const sql = "WITH recent AS (SELECT id FROM users) SELECT id FROM recent"
+	f := fake{columns: id, tables: []string{"users"}}
+	if _, err := run(t, &f, "many", sql); err != nil {
+		t.Error(err)
+	}
+	if _, err := run(t, &untyped{f}, "many", sql); err == nil || !strings.Contains(err.Error(), "recent shows rows of docs") {
+		t.Errorf("a view in the text was overlooked: %v", err)
+	}
+}
+
+func TestReplaces(t *testing.T) {
+	docs := catalog.Table("docs")
+	docs.Replaces = true
+	defer func() { docs.Replaces = false }()
+	f := fake{columns: id, params: []schema.Type{number}, tables: []string{"docs"}}
+	if _, err := run(t, &f, "many", "SELECT id FROM docs WHERE org = :a"); err == nil || !strings.Contains(err.Error(), "docs has ON CONFLICT REPLACE") {
+		t.Errorf("a table that deletes conflicting rows was accepted: %v", err)
+	}
+}
+
+// TestConditions checks that the database confirms where conditions end.
+func TestConditions(t *testing.T) {
+	for _, bad := range []error{nil, errors.New("syntax error")} {
+		f := fake{columns: id, params: []schema.Type{number}, canonical: func(sql string) (string, error) {
+			if strings.Contains(sql, "((") && bad == nil {
+				return "other", nil
+			} else if strings.Contains(sql, "((") {
+				return "", bad
+			}
+			return "", nil
+		}}
+		if _, err := run(t, &f, "many", "SELECT id FROM docs WHERE org = :a"); err == nil || !strings.Contains(err.Error(), "reads the conditions in another way") {
+			t.Errorf("%v: %v", bad, err)
+		}
 	}
 }

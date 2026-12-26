@@ -31,6 +31,7 @@ type Table struct {
 	Columns     []Column
 	PrimaryKey  []string
 	ForeignKeys []ForeignKey
+	Replaces    bool     // writing a row can delete others that conflict with it
 	Reads       []string // tables whose rows it shows: those behind a view, partitions and their parents
 }
 

@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 
 	"github.com/ken-tunc/sqlopt/internal/query"
@@ -38,7 +40,15 @@ type Session interface {
 	Close() error
 }
 
-// Desc is a prepared statement.
+// Untyped is a Session of a database that does not tell the types of values and
+// expressions. They come from the text then.
+type Untyped interface {
+	Session
+	// TypeNamed returns the type that a CAST to this SQL type gives.
+	TypeNamed(name string) schema.Type
+}
+
+// Desc is a prepared statement. A type without a name is not known.
 type Desc struct {
 	Params  []schema.Type
 	Columns []schema.Column
@@ -80,6 +90,8 @@ func (c *checker) fail(line int, f string, a ...any) error {
 	return &query.Error{File: c.file, Line: line, Query: c.q.Name, Msg: fmt.Sprintf(f, a...)}
 }
 
+func (c *checker) has(table, column string) bool { return c.s.Catalog().Column(table, column) != nil }
+
 // Query checks one query against the database.
 func Query(ctx context.Context, s Session, file string, q *query.Query, o Options) (*Result, error) {
 	c := &checker{Options: o, s: s, q: q, file: file}
@@ -87,6 +99,15 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 	desc, err := s.Describe(ctx, written)
 	if err != nil {
 		return nil, c.fail(q.Line, "the database rejects the query as written: %v", err)
+	}
+	if len(desc.Params) != len(q.Params) {
+		return nil, c.fail(q.Line, "the database finds %d values, but sqlopt %d", len(desc.Params), len(q.Params))
+	}
+	plain := desc
+	if u, ok := s.(Untyped); ok {
+		if desc, err = c.infer(u, plain); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.supported(desc); err != nil {
 		return nil, err
@@ -98,17 +119,61 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 		return nil, err
 	}
 	r := &Result{Query: q, Columns: desc.Columns}
-	if err := c.shapes(ctx, desc, r); err != nil {
+	if err := c.shapes(ctx, plain, r); err != nil {
 		return nil, err
 	}
 	never := q.NeverNull(len(r.Columns))
 	for i := range r.Columns {
 		col := &r.Columns[i]
-		col.NotNull = never[i] || col.NotNull && !q.MayBeNull(col.Table)
+		col.NotNull = never[i] || col.NotNull && !q.MayBeNull(col.Table, c.has)
 	}
 	r.Values, err = c.values(desc)
 	return r, err
 }
+
+// infer finds the types that the database does not know.
+func (c *checker) infer(s Untyped, d *Desc) (*Desc, error) {
+	out := &Desc{Params: slices.Clone(d.Params), Columns: slices.Clone(d.Columns)}
+	cat := s.Catalog()
+	for p, uses := range c.q.Uses(c.has) {
+		for _, u := range uses {
+			var t schema.Type
+			if u.Type != "" {
+				t = s.TypeNamed(u.Type)
+			} else if col := cat.Column(u.Table, u.Column); col != nil {
+				t = col.Type
+			}
+			switch old := &out.Params[p]; {
+			case t.DB == "":
+			case old.DB == "":
+				*old = t
+			case old.Go != t.Go:
+				return nil, c.fail(u.Line, ":%s is used as %s and as %s; use two values", c.q.Params[p], old.DB, t.DB)
+			}
+		}
+		if out.Params[p].DB == "" {
+			return nil, c.fail(uses[0].Line, "cannot tell the type of :%s; write CAST(:%s AS TEXT), or another type", c.q.Params[p], c.q.Params[p])
+		}
+	}
+	types := c.q.ResultTypes(len(d.Columns))
+	combined := c.q.Combined()
+	for i := range out.Columns {
+		col := &out.Columns[i]
+		if combined || col.Type.DB == "" {
+			// The database names the column of one side of a UNION only.
+			*col = schema.Column{Name: col.Name, Type: s.TypeNamed(types[i])}
+		}
+		if col.Type.DB == "" {
+			return nil, c.fail(c.q.Line, "cannot tell the type of column %s; write CAST(... AS TEXT) AS name, or another type (inside CAST(... AS BOOLEAN), write a comparison)", col.Name)
+		}
+		if col.Table == "" && !plainName.MatchString(col.Name) {
+			return nil, c.fail(c.q.Line, "column %s has no name; give it one with AS", col.Name)
+		}
+	}
+	return out, nil
+}
+
+var plainName = regexp.MustCompile(`^[\pL_][\pL\d_]*$`)
 
 func (c *checker) supported(d *Desc) error {
 	for i, p := range d.Params {
@@ -140,6 +205,10 @@ func (c *checker) cuts(ctx context.Context, written string, d *Desc) error {
 	if got != want {
 		return c.fail(c.q.Line, "the database reads the fragments in another way than sqlopt\n  written: %s\n  cut:     %s", want, got)
 	}
+	// The rules rely on where conditions end, and on their ANDs and ORs.
+	if got, err := c.s.Canonical(ctx, c.q.Grouped(c.Placeholder), d.Params); err != nil || got != want {
+		return c.fail(c.q.Line, "the database reads the conditions in another way than sqlopt; put parentheses around their parts, and quotes around names like \"offset\"")
+	}
 	return nil
 }
 
@@ -150,18 +219,29 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 		return c.fail(c.q.Line, "the database cannot list the tables of the query: %v", err)
 	}
 	seen := c.q.Tables()
+	if _, ok := c.s.(Untyped); ok {
+		// SQLite does not always tell which view it reads, so look at the names
+		// in the text too. Elsewhere they could only add a CTE that is called
+		// like a view.
+		used = slices.Concat(used, slices.Sorted(maps.Keys(seen)))
+	}
 	for _, name := range used {
+		var t schema.Table // stays empty for a CTE
+		if known := c.s.Catalog().Table(name); known != nil {
+			t = *known
+		}
 		if c.Require[name] != "" {
 			if !seen[name] {
 				return c.fail(c.q.Line, "%s is used in a way that sqlopt cannot check (it is listed under require)", name)
 			}
+			if t.Replaces {
+				return c.fail(c.q.Line, "%s has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under require); remove it there", name)
+			}
 			continue
 		}
-		if t := c.s.Catalog().Table(name); t != nil {
-			for _, r := range t.Reads {
-				if c.Require[r] != "" {
-					return c.fail(c.q.Line, "%s shows rows of %s, which is listed under require; list %s too", name, r, name)
-				}
+		for _, r := range t.Reads {
+			if c.Require[r] != "" {
+				return c.fail(c.q.Line, "%s shows rows of %s, which is listed under require; list %s too", name, r, name)
 			}
 		}
 	}
@@ -171,7 +251,7 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 func (c *checker) values(d *Desc) ([]Value, error) {
 	cat := c.s.Catalog()
 	out := make([]Value, len(d.Params))
-	for p, uses := range c.q.Uses(func(t, col string) bool { return cat.Column(t, col) != nil }) {
+	for p, uses := range c.q.Uses(c.has) {
 		v := Value{Type: d.Params[p], Null: true}
 		for _, u := range uses {
 			col := cat.Column(u.Table, u.Column)

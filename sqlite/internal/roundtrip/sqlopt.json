@@ -1,0 +1,8 @@
+{
+  "schema": "schema.sql",
+  "queries": "queries",
+  "out": "gen",
+  "package": "gen",
+  "import": "github.com/ken-tunc/sqlopt/sqlite/internal/roundtrip/gen",
+  "allow_dirs": ["../.."]
+}

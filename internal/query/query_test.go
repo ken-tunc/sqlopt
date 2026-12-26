@@ -86,6 +86,7 @@ func TestRejects(t *testing.T) {
 		{"G3 two CTEs with one name, marked twice", sql("WITH w AS (SELECT * FROM u WHERE", "@opt A", "u.x = 1", "@opt B", "OR u.y = 1) SELECT 1 FROM (WITH w AS (SELECT * FROM v WHERE", "@opt C", "v.x = 1) SELECT 1 FROM w) s LEFT JOIN w ON TRUE"), "w contains markers on OR"},
 		{"G3 EXCEPT", sql("SELECT 1 FROM t EXCEPT SELECT 1 FROM u WHERE", "@opt A", "u.x = 1"), "EXCEPT"},
 		{"G3 INTERSECT after EXCEPT", sql("SELECT 1 FROM t EXCEPT SELECT 1 FROM u INTERSECT SELECT 1 FROM v WHERE", "@opt A", "v.x = 1"), "EXCEPT"},
+		{"G3 CTE after ON conflict()", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t JOIN u ON conflict (t.id) WHERE t.id NOT IN (SELECT id FROM w)"), "w contains markers and cannot be used inside a condition"},
 		{"G3 CTE in NOT EXISTS", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t WHERE NOT EXISTS (SELECT 1 FROM w)"), "w contains markers and cannot be used inside a condition"},
 		{"G3 CTE in ON", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t JOIN v ON NOT EXISTS (SELECT 1 FROM w)"), "inside a condition"},
 		{"G3 CTE in HAVING", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t GROUP BY 1 HAVING 0 = (SELECT count(*) FROM w)"), "inside a condition"},
@@ -689,8 +690,33 @@ func TestExplicit(t *testing.T) {
 	}
 }
 
+func TestGrouped(t *testing.T) {
+	for in, want := range map[string]string{
+		"SELECT 1 FROM t JOIN u ON WHERE a":                                                 "SELECT 1 FROM t JOIN u ON)) ((WHERE ((a))", // the same
+		"SELECT 1 FROM t WHERE union":                                                       "SELECT 1 FROM t WHERE)) ((union",           // no database accepts that
+		"SELECT 1 FROM t":                                                                   "SELECT 1 FROM t",
+		"SELECT 1 FROM t JOIN u ON t.a = by LIMIT 1":                                        "SELECT 1 FROM t JOIN u ON ((t.a = by)) LIMIT 1",
+		"SELECT 1 FROM t JOIN u ON t.a = set LIMIT 1":                                       "SELECT 1 FROM t JOIN u ON ((t.a = set)) LIMIT 1",
+		"SELECT 1 FROM t JOIN u ON t.a = escape FOR UPDATE":                                 "SELECT 1 FROM t JOIN u ON ((t.a = escape)) FOR UPDATE",
+		"SELECT 1 FROM t WHERE t.a = between LIMIT 1":                                       "SELECT 1 FROM t WHERE ((t.a = between)) LIMIT 1",
+		"SELECT 1 FROM t WHERE a LIKE b ESCAPE offset LIMIT 1":                              "SELECT 1 FROM t WHERE ((a LIKE b ESCAPE offset)) LIMIT 1",
+		"SELECT 1 FROM t JOIN u USING (id) CROSS JOIN v NATURAL JOIN w WHERE t.b":           "SELECT 1 FROM t JOIN u USING (id) CROSS JOIN v NATURAL JOIN w WHERE ((t.b))",
+		"SELECT 1 FROM t JOIN u ON u.id = t.id AND u.b WHERE t.a = :a OR t.b ORDER BY t.id": "SELECT 1 FROM t JOIN u ON ((u.id = t.id) AND (u.b)) WHERE ((t.a = $1) OR (t.b)) ORDER BY t.id",
+		"SELECT a FROM t WHERE a IN (SELECT b FROM u WHERE c) GROUP BY a HAVING a = 1":      "SELECT a FROM t WHERE ((a IN (SELECT b FROM u WHERE ((c))))) GROUP BY a HAVING ((a = 1))",
+		"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING":               "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING",
+		"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1 WHERE t.a = 1":    "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1 WHERE ((t.a = 1))",
+		"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO UPDATE SET b = 1":      "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO UPDATE SET b = 1",
+		"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1":                  "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = 1",
+	} {
+		if got := strings.Join(strings.Fields(must(t, in).Grouped("$")), " "); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+}
+
 func TestDialects(t *testing.T) {
 	lite := Options{Lex: LexOptions{Backticks: true, Brackets: true, QuestionParams: true}}
+	fold := Options{Lex: LexOptions{Backticks: true, Brackets: true, FoldQuoted: true}, Require: pg.Require}
 	src := "-- name: Q :many\n"
 	for _, c := range []struct {
 		o         Options
@@ -707,6 +733,32 @@ func TestDialects(t *testing.T) {
 		{lite, "SELECT /* /* */ 1", ""},
 		{lite, `SELECT E'a\'`, ""},
 		{lite, `SELECT u&"a" FROM t`, ""},
+		{fold, "SELECT 1 FROM \"Docs\" d", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM [Docs] d WHERE d.`ORG_ID` = :org", ""},
+		{fold, "SELECT 1 FROM \"DOCS\" WHERE [Docs].org_id = :org", ""},
+		// SQLite allows some keywords as names, and BETWEEN without parentheses as a limit.
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND offset = 1 OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND 1 + for OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND (d.x, 1) = (1, 1) AND NOT fetch OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT offset, for FROM docs d WHERE offset = 1 AND d.org_id = :org LIMIT 1 OFFSET 2", ""},
+		{fold, "SELECT 1 FROM docs d WHERE end = 1 AND CASE WHEN d.x AND d.org_id = :org AND d.x THEN 0 ELSE 1 END", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE CASE WHEN end AND d.org_id = :org AND d.x THEN 0 ELSE 1 END", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE CASE WHEN d.x LIKE end AND d.org_id = :org AND d.x THEN 0 ELSE 1 END", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND CASE WHEN d.x THEN like END OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE CASE WHEN d.x THEN end END = 1 AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.x IS DISTINCT FROM offset AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.x NOT LIKE offset AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x IS NOT DISTINCT FROM offset OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x NOT LIKE offset OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND NOT match LIMIT 1", ""},
+		{fold, "SELECT 1 FROM t JOIN u ON offset, docs d WHERE t.x = :org", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM t JOIN u ON offset JOIN docs d ON d.x = t.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM t JOIN docs d ON d.x = offset AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM t, offset JOIN docs d ON d.org_id = :org LIMIT 1", ""},
+		{fold, "SELECT 1 FROM t JOIN docs d ON d.org_id = :org AND d.x = by LIMIT 1", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.x BETWEEN d.y BETWEEN 0 AND 1 AND d.org_id = :org", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.x BETWEEN d.y BETWEEN 0 AND 1 AND 1 AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x = 1 \uFEFFOR 1", "unexpected byte order mark"},
 		{pg, "SELECT `a`", "unexpected character"},
 		{pg, "SELECT t.j ? 'a', t.j @> t.k, t.a # 1 FROM t", ""},
 		{pg, `SELECT 'a\'`, ""},
