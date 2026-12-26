@@ -1,12 +1,17 @@
 package query
 
-import "github.com/ken-tunc/sqlopt/internal/rt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ken-tunc/sqlopt/internal/rt"
+)
 
 // Options say how to read a file and what to insist on.
 type Options struct {
 	Lex LexOptions
 	// Require maps a table to the column that every use of it must compare
-	// with a value.
+	// with a value. Tables are named without a schema; case does not matter.
 	Require map[string]string
 }
 
@@ -33,6 +38,17 @@ type Fragment struct {
 
 // Parse reads a file and checks the rules of SPEC.md that need no database.
 func Parse(file, src string, o Options) ([]*Query, error) {
+	req := map[string]string{}
+	for table, column := range o.Require {
+		if strings.Contains(table, ".") {
+			return nil, fmt.Errorf("require: write %q without the schema; it applies to every schema", table)
+		}
+		table = strings.ToLower(table)
+		if old, ok := req[table]; ok && old != column {
+			return nil, fmt.Errorf("require: %q is listed twice with different columns; case does not matter", table)
+		}
+		req[table] = column
+	}
 	raws, err := lexFile(file, src, o.Lex)
 	if err != nil {
 		return nil, err
@@ -49,8 +65,8 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 			return nil, err
 		}
 		for _, check := range []func() error{
-			func() error { return c.required(o.Require) },
-			func() error { return c.upserts(o.Require) },
+			func() error { return c.required(req) },
+			func() error { return c.upserts(req) },
 			c.guardWrites,
 		} {
 			if err := check(); err != nil {

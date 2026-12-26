@@ -1,6 +1,9 @@
 package query
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // The rules of SPEC.md that need the whole query. The others are enforced
 // while the template is built.
@@ -17,31 +20,45 @@ func (c *compiler) checkNames() error {
 
 // checkCTEs keeps a common table expression with markers out of conditions.
 // There it could stand under NOT or OR, where a missing part widens the result.
+// One with OR conditions that are marked cannot be in an outer join either.
 func (c *compiler) checkCTEs() error {
-	marked := func(name string) bool {
+	for _, w := range c.ctes {
+		for i := w.lo; i < w.hi; i++ {
+			w.or = w.or || c.frags[c.owner[i]].or
+		}
+	}
+	find := func(name string) (marked, or bool) {
 		for _, w := range c.ctes {
-			if w.marked && w.name == name {
-				return true
+			if strings.EqualFold(w.name, name) { // SQLite ignores the case of "V" too
+				marked, or = marked || w.marked, or || w.or
 			}
 		}
-		return false
+		return marked, or
 	}
 	for changed := true; changed; { // what reads a marked one counts as marked
 		changed = false
 		for _, a := range c.arms {
 			for _, r := range a.refs {
+				marked, or := find(r.table)
 				for _, w := range c.ctes {
-					if !w.marked && w.lo <= r.pos && r.pos < w.hi && marked(r.table) {
-						w.marked, changed = true, true
+					if w.lo <= r.pos && r.pos < w.hi && (marked && !w.marked || or && !w.or) {
+						w.marked, w.or, changed = true, or, true
 					}
 				}
 			}
 		}
 	}
+	if err := c.overlooked(func(name string) bool { marked, _ := find(name); return marked }); err != nil {
+		return err
+	}
 	for _, a := range c.arms {
 		for _, r := range a.refs {
-			if !marked(r.table) {
+			marked, or := find(r.table)
+			if !marked {
 				continue
+			}
+			if or && c.inOuter(r.pos) {
+				return c.fail(r.pos, "%s contains markers on OR conditions and cannot be used in an outer join", r.table)
 			}
 			for in := a; in != nil; in = in.parent {
 				if in.except {
@@ -56,9 +73,42 @@ func (c *compiler) checkCTEs() error {
 	return nil
 }
 
+// overlooked fails when a name follows FROM, JOIN, UPDATE or INTO but was not
+// read as a table. The checks of the names in listed would not see that use. It
+// is a second line of defense: SQL that ends up here is read wrongly elsewhere.
+func (c *compiler) overlooked(listed func(name string) bool) error {
+	for i := range c.toks {
+		switch {
+		case c.word(i, "from"), c.word(i, "join"), c.word(i, "update"), c.word(i, "into"):
+		default:
+			continue
+		}
+		for i++; c.word(i, "only") || c.word(i, "lateral") || c.punct(i, "("); {
+			i++
+		}
+		if c.read[i] {
+			continue
+		}
+		name, end := c.dotted(i)
+		column := end > i+1 && slices.ContainsFunc(c.arms, func(a *arm) bool { // IS DISTINCT FROM d.docs
+			if a.target != "" && (c.id(i) == a.as || c.word(i, "excluded")) { // DO UPDATE reads these
+				return true
+			}
+			return slices.ContainsFunc(a.refs, func(r *tableRef) bool { return r.alias == c.id(i) })
+		})
+		if listed(name) && !column {
+			return c.fail(i, "cannot tell how the table %s is used here; if this is a column, write its table before it", name)
+		}
+	}
+	return nil
+}
+
 // required checks that every use of a listed table is filtered by the listed
 // column, by a condition that no @opt can remove.
 func (c *compiler) required(req map[string]string) error {
+	if err := c.overlooked(func(name string) bool { return req[strings.ToLower(name)] != "" }); err != nil {
+		return err
+	}
 	ok := map[*tableRef]bool{}
 	type edge struct{ from, to *tableRef } // from filtered => to filtered
 	var edges []edge
@@ -82,7 +132,7 @@ func (c *compiler) required(req map[string]string) error {
 			case hi-lo == 1 && len(a.refs) == 1 && a.parent == nil:
 				r, name = a.refs[0], c.id(lo)
 			}
-			if r == nil || req[r.table] != name {
+			if r == nil || req[strings.ToLower(r.table)] != name {
 				return nil
 			}
 			return r
@@ -131,7 +181,10 @@ func (c *compiler) required(req map[string]string) error {
 	}
 	for _, a := range c.arms {
 		for _, r := range a.refs {
-			if col := req[r.table]; col != "" && !ok[r] {
+			if req[strings.ToLower(r.table)] != "" && r.renamed {
+				return c.fail(r.pos, "%s is listed under require, so its columns cannot be renamed", r.table)
+			}
+			if col := req[strings.ToLower(r.table)]; col != "" && !ok[r] {
 				return c.fail(r.pos, "%s needs the condition %s.%s = :param without @opt (it is listed under require)", r.table, r.alias, col)
 			}
 		}
@@ -156,25 +209,30 @@ func (c *compiler) value(lo, hi int) bool { return hi-lo == 1 && c.toks[lo].kind
 // row of another tenant, which the conflicting key may well belong to.
 func (c *compiler) upserts(req map[string]string) error {
 	for _, a := range c.arms {
-		col := req[a.target]
-		if !a.upsert || col == "" {
+		col := req[strings.ToLower(a.target)]
+		if col == "" {
 			continue
+		}
+		if a.replace {
+			return c.fail(a.lo, "OR REPLACE on %s can delete rows of others (it is listed under require); use ON CONFLICT DO UPDATE", a.target)
 		}
 		column := func(lo, hi int, table string) bool {
 			return hi-lo == 3 && c.id(lo) == table && c.punct(lo+1, ".") && c.id(lo+2) == col
 		}
 		value := func(lo, hi int) bool { return c.value(lo, hi) || column(lo, hi, "excluded") }
-		fine := false
-		items, op := c.splitBool(a.updates.lo, a.updates.hi)
-		for _, it := range items {
-			if c.itemMark(it) != 0 || op == "or" || op == "mixed" {
-				continue
+		for _, w := range a.updates {
+			fine := false
+			items, op := c.splitBool(w.lo, w.hi)
+			for _, it := range items {
+				if c.itemMark(it) != 0 || op == "or" || op == "mixed" {
+					continue
+				}
+				l, r := c.sides(it)
+				fine = fine || column(l.lo, l.hi, a.as) && value(r.lo, r.hi) || column(r.lo, r.hi, a.as) && value(l.lo, l.hi)
 			}
-			l, r := c.sides(it)
-			fine = fine || column(l.lo, l.hi, a.as) && value(r.lo, r.hi) || column(r.lo, r.hi, a.as) && value(l.lo, l.hi)
-		}
-		if !fine {
-			return c.fail(a.lo, "ON CONFLICT DO UPDATE on %s needs WHERE %s.%s = excluded.%s or a :param, without @opt (it is listed under require)", a.target, a.as, col, col)
+			if !fine {
+				return c.fail(a.lo, "ON CONFLICT DO UPDATE on %s needs WHERE %s.%s = excluded.%s or a :param, without @opt (it is listed under require)", a.target, a.as, col, col)
+			}
 		}
 	}
 	return nil

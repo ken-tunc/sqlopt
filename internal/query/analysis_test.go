@@ -28,6 +28,8 @@ func TestTokens(t *testing.T) {
 		{pg.Lex, `'\'`, `s:'\'`},
 		{pg.Lex, `e/**/'\'`, `w:e _s:'\'`},
 		{pg.Lex, `ae'\'`, `w:ae s:'\'`},
+		{pg.Lex, "a:b LIMIT:n (:c)", "w:a _p::b _w:LIMIT _p::n _.:( p::c .:)"},
+		{pg.Lex, "0xe--1\n2", "n:0xe ~n:2"},
 		{lite, `e'\'`, `w:e s:'\'`},
 		{pg.Lex, `"a""b"."c d"`, `q:"a""b" .:. q:"c d"`},
 		{lite, "`a``b` [] [c d]e", "q:`a``b` _q:[] _q:[c d] _w:e"},
@@ -147,8 +149,8 @@ func TestRelations(t *testing.T) {
 			if a.target != "" {
 				out += fmt.Sprintf("into %s:%s ", a.target, a.as)
 			}
-			if a.upsert {
-				out += "upsert " + src(a.updates) + " "
+			for _, w := range a.updates {
+				out += "upsert " + src(w) + " "
 			}
 			var refs []string
 			for _, r := range a.refs {

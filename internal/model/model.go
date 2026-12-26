@@ -22,7 +22,10 @@ func Compare(t *testing.T, n int, gen func(*rand.Rand) (line, got string, ok boo
 		t.Skip("SQLOPT_ORACLE is not set; see make model")
 	}
 	if s := os.Getenv("SQLOPT_CASES"); s != "" {
-		n, _ = strconv.Atoi(s)
+		var err error
+		if n, err = strconv.Atoi(s); err != nil || n < 4 {
+			t.Fatalf("SQLOPT_CASES must be a number of at least 4, got %q", s)
+		}
 	}
 	for shard := 0; shard < 4; shard++ {
 		t.Run(fmt.Sprint(shard), func(t *testing.T) {

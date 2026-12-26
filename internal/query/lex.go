@@ -107,8 +107,13 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 			return fail(line, "SQL before the first \"-- name: Query :many\" line")
 		}
 		q := &qs[len(qs)-1]
-		if kind == tWord && gap == "" && !glue(q.toks[len(q.toks)-1]) {
-			gap = " " // "(1)WHERE", "+WHERE": what is before may be cut out
+		if gap == "" { // the first token has a gap
+			switch prev := q.toks[len(q.toks)-1]; {
+			case kind == tWord && !glue(prev):
+				gap = " " // "(1)WHERE", "+WHERE": what is before may be cut out
+			case kind == tParam && prev.kind == tWord:
+				gap = " " // "LIMIT:n" would become the name LIMIT$1
+			}
 		}
 		q.toks = append(q.toks, token{kind, src[i:end], id, gap, line, pend})
 		line += strings.Count(src[i:end], "\n")
@@ -212,9 +217,13 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 			i = j
 		case c == '\'':
 			back := false
-			if o.EStrings && gap == "" && len(qs) > 0 { // the first token has a gap
-				ts := qs[len(qs)-1].toks
-				back = ts[len(ts)-1].is("e")
+			if o.EStrings && len(qs) > 0 {
+				ts, near := qs[len(qs)-1].toks, gap
+				// E'a' and 'b' on the next line are one string.
+				for near == "\n" && len(ts) > 0 && ts[len(ts)-1].kind == tString {
+					near, ts = ts[len(ts)-1].gap, ts[:len(ts)-1]
+				}
+				back = near == "" && ts[len(ts)-1].is("e")
 			}
 			end := quoted('\'', back)
 			if end == 0 {
@@ -256,6 +265,8 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 			if err := add(tString, j+1+end+len(tag), ""); err != nil {
 				return nil, err
 			}
+		case o.DollarQuotes && (c == 'u' || c == 'U') && strings.HasPrefix(src[i+1:], "&\""):
+			return nil, fail(line, "names written as U&\"...\" are not supported") // may spell a listed table
 		case isIdentStart(c):
 			j := i
 			for j < len(src) && isIdentPart(src[j]) {
@@ -267,7 +278,7 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 		case isDigit(c) || c == '.' && isDigit(next):
 			j := i
 			for j < len(src) && (isIdentPart(src[j]) || src[j] == '.' ||
-				(src[j] == '+' || src[j] == '-') && (src[j-1] == 'e' || src[j-1] == 'E')) {
+				(src[j] == '+' || src[j] == '-') && (src[j-1] == 'e' || src[j-1] == 'E') && !strings.HasPrefix(src[j:], "--")) {
 				j++
 			}
 			if err := add(tNumber, j, ""); err != nil {

@@ -28,6 +28,8 @@ type compiler struct {
 	match []int
 	arms  []*arm
 	ctes  []*cte
+	read  map[int]bool // tokens where the name of a table was read
+	outer []span       // outer joins: their ON and the side that can be NULL
 	frags []fragInfo
 	owner []int    // innermost name around every token, 0 for none
 	names []string // parameters
@@ -63,7 +65,7 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	if n := len(raw.toks); n > 0 && raw.toks[n-1].punct(";") && raw.toks[n-1].mark == nil {
 		raw.toks = raw.toks[:n-1]
 	}
-	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}}
+	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}}
 	if len(c.toks) == 0 {
 		return nil, c.fail(0, "empty query")
 	}
@@ -79,6 +81,15 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 		// The checks below do not see relations used by these commands.
 		if kw := c.keyword(i); kw == "table" || kw == "merge" {
 			return nil, c.fail(i, "%s is not supported", strings.ToUpper(t.text))
+		}
+		if c.keyword(i) == "replace" && c.word(i+1, "into") && !c.word(i-1, "or") { // WITH ... REPLACE INTO t
+			return nil, c.fail(i, "REPLACE is not supported; use INSERT OR REPLACE")
+		}
+		if t.kind == tString && (c.word(i-1, "into") || c.punct(i-1, ".") || c.punct(i+1, ".")) { // SQLite reads a name here
+			return nil, c.fail(i, "write the name %s without single quotes", t.text)
+		}
+		if c.keyword(i) == "in" && !c.punct(i+1, "(") && !c.inPosition(i) { // SQLite reads a table here
+			return nil, c.fail(i, "something in parentheses is needed after IN")
 		}
 		// What these words mean depends on the next word, which would be another
 		// one after a cut.
@@ -120,6 +131,18 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	}
 	c.placeParams()
 	return c, nil
+}
+
+// inPosition reports whether token i is directly inside position(...).
+func (c *compiler) inPosition(i int) bool {
+	for i--; i >= 0; i-- {
+		if m := c.match[i]; m > i {
+			return c.word(i-1, "position")
+		} else if m != -1 {
+			i = m
+		}
+	}
+	return false
 }
 
 // ---- template building ----
@@ -195,6 +218,8 @@ func (c *compiler) statement(lo, hi int, x ctx) ([]rt.Node, error) {
 			return nil, c.fail(cl.lo, "markers after EXCEPT are not supported: leaving a condition out would widen the result")
 		case !c.marked(cl.lo, cl.hi):
 			err = c.flat(b, cl.lo, cl.hi, x, true)
+		case cl.kw == "on":
+			return nil, c.fail(cl.lo, "markers inside ON CONFLICT are not supported")
 		case cl.kw == "from":
 			err = c.from(b, cl, x)
 		case cl.kw == "where" || cl.kw == "having":
@@ -227,6 +252,9 @@ func (c *compiler) fragment(tok, lo, hi int, p place, x ctx) (int, error) {
 	}
 	if x.inOR && (p == onAnd || p == onJoin) {
 		return 0, c.fail(tok, "@opt %s marks a %s inside an OR: forgetting it would show more rows; remove the marker or mark the whole group", m.name, p)
+	}
+	if p == onOr && c.inOuter(tok) {
+		return 0, c.fail(tok, "@opt %s marks an OR condition in an outer join: without it a row is not found, and a query that looks for missing rows would show more", m.name)
 	}
 	id := 0
 	for i := 1; i < len(c.frags); i++ {
@@ -274,11 +302,15 @@ func (c *compiler) from(b *builder, cl clause, x ctx) error {
 		if err != nil {
 			return err
 		}
-		conds := 0
+		conds, joined := 0, false
 		for i := range c.top(s, e) {
 			switch c.keyword(i) {
+			case "join":
+				joined = true
 			case "right", "full":
-				return c.fail(i, "RIGHT and FULL JOIN cannot be optional")
+				if !joined { // else the function right()
+					return c.fail(i, "RIGHT and FULL JOIN cannot be optional")
+				}
 			case "on", "using", "natural", "cross":
 				conds++
 			}
