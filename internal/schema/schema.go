@@ -52,6 +52,8 @@ type Enum struct {
 type Catalog struct {
 	Tables []Table
 	Enums  []Enum
+	// Aggregates has the names of all aggregate and window functions, in small letters.
+	Aggregates map[string]bool
 }
 
 // Table returns the table with this name, or nil.

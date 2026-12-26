@@ -23,6 +23,7 @@ type span struct{ lo, hi int }
 type arm struct {
 	parent *arm
 	kind   string // insert, update, delete or "" for the rest
+	stmt   int    // first token of the statement, which a UNION shares
 	lo, hi int
 	refs   []*tableRef
 	where  span
@@ -290,7 +291,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 
 // analyze records every arm and relation below [lo,hi).
 func (c *compiler) analyze(lo, hi int, parent *arm) error {
-	a := &arm{parent: parent, lo: lo, hi: hi}
+	a := &arm{parent: parent, stmt: lo, lo: lo, hi: hi}
 	if parent != nil {
 		a.condition = parent.condition
 		for _, s := range slices.Concat(parent.conds, parent.conflicts) {
@@ -359,7 +360,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 		case "union", "intersect", "except":
 			// INTERSECT binds tighter than EXCEPT, so every later arm counts.
 			// ON CONFLICT of an INSERT comes after the last arm.
-			a = &arm{parent: parent, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
+			a = &arm{parent: parent, stmt: lo, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
 			c.arms = append(c.arms, a)
 			conflict, update = false, false
 		}
@@ -494,6 +495,7 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 		}
 		r.table, r.alias, i = name, name, end+1
 	case c.isStatement(i):
+		c.derived[i] = true
 		i = c.match[i] + 1
 	case c.punct(i, "("): // (a JOIN b ON ...)
 		n := len(a.refs)

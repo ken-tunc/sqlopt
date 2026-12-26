@@ -49,7 +49,13 @@ CREATE VIEW recent AS SELECT id, org FROM posts;
 CREATE VIEW names AS SELECT u.mail, r.id FROM other.users u JOIN recent r ON r.org = u.org;
 CREATE MATERIALIZED VIEW stored AS SELECT 1 AS one;
 CREATE TABLE parts (id int NOT NULL) PARTITION BY LIST (id);
+CREATE AGGREGATE other."Total" (int) (SFUNC = int4pl, STYPE = int);
 `)
+	for name, want := range map[string]bool{"count": true, "row_number": true, "json_arrayagg": true, "total": true, "lower": false} {
+		if s.cat.Aggregates[name] != want {
+			t.Errorf("%s: not %v", name, want)
+		}
+	}
 	var b strings.Builder
 	for _, e := range s.cat.Enums {
 		fmt.Fprintf(&b, "enum %s %v\n", e.Name, e.Values)
@@ -301,6 +307,10 @@ func TestQueries(t *testing.T) {
 		{"SELECT max(u.id) AS m FROM users u ORDER BY\n-- @opt A\nu.id", "rejects the query as written"},
 		{"SELECT DISTINCT u.id FROM users u ORDER BY\n-- @sort A\nu.id,\n-- @sort B\nu.docs", "rejects the query as written"},
 		{"SELECT u.id FROM users u WHERE $$ OR $$ <> ''\n-- @opt A\nAND u.id = 1", ""},
+		// A permission below a count, also in PostgreSQL's other notation for count(d).
+		{"SELECT u.id FROM users u WHERE u.id IN (SELECT count(*) FROM users d WHERE (\n-- @opt A\nd.id = 1\n-- @opt B\nOR d.id = 2))", "count(...) is computed from rows"},
+		{"SELECT u.id FROM users u WHERE u.id IN (SELECT d.count FROM users d WHERE (\n-- @opt A\nd.id = 1\n-- @opt B\nOR d.id = 2))", "count(...) is computed from rows"},
+		{"SELECT u.id FROM users u WHERE u.id IN (SELECT d.docs FROM users d WHERE (\n-- @opt A\nd.id = 1\n-- @opt B\nOR d.id = 2))", ""},
 		// OVERLAPS and similar operators bind in ways that sqlopt does not know.
 		{"SELECT u.id FROM users u WHERE E'\\' OR ' <> ''\n-- @opt A\nAND /* /* OR */ OR */ u.id = 1", ""},
 		{"SELECT u.id FROM users u WHERE u.id = 1 IS NOT NULL\n-- @opt A\nAND NOT u.id = 2 IS NULL", ""},

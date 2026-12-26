@@ -228,6 +228,11 @@ func (c *compiler) aggregate(i int, a *arm) bool {
 	if c.word(end, "over") && (c.punct(end+1, "(") || c.id(end+1) != "" && !afterItems[c.keyword(end+1)]) { // else an alias
 		return false
 	}
+	return c.belongs(i, a)
+}
+
+// belongs reports whether the aggregate function at token i is one of a.
+func (c *compiler) belongs(i int, a *arm) bool {
 	if c.armOf(i) == a {
 		return true
 	}

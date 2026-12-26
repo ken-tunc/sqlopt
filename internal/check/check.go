@@ -118,6 +118,9 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 	if err := c.tables(ctx, written, desc); err != nil {
 		return nil, err
 	}
+	if err := q.Aggregates(s.Catalog().Aggregates, c.has); err != nil {
+		return nil, err
+	}
 	r := &Result{Query: q, Columns: desc.Columns}
 	if err := c.shapes(ctx, plain, r); err != nil {
 		return nil, err

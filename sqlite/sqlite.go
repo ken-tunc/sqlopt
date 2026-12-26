@@ -249,6 +249,14 @@ func (s *session) load(ddl string) error {
 	if err := s.conn.Exec("PRAGMA query_only = OFF; PRAGMA journal_mode = MEMORY"); err != nil {
 		return err
 	}
+	functions, err := s.rows(`SELECT lower(name) FROM pragma_function_list WHERE type <> 's'`)
+	if err != nil {
+		return err
+	}
+	s.cat.Aggregates = map[string]bool{}
+	for _, f := range functions {
+		s.cat.Aggregates[f[0]] = true
+	}
 	tables, err := s.rows(`SELECT l.name, l.type, coalesce(m.sql, '') FROM pragma_table_list l JOIN sqlite_schema m ON m.name = l.name AND m.type IN ('table', 'view')
 		WHERE l.schema = 'main' AND l.type IN ('table', 'view', 'virtual') AND l.name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY lower(l.name)`)
 	if err != nil {

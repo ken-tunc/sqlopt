@@ -57,6 +57,9 @@ func (c *compiler) checkCTEs() error {
 			if !marked {
 				continue
 			}
+			if or {
+				c.ors = append(c.ors, r.pos)
+			}
 			if or && c.inOuter(r.pos) {
 				return c.fail(r.pos, "%s contains markers on OR conditions and cannot be used in an outer join", r.table)
 			}
@@ -71,6 +74,118 @@ func (c *compiler) checkCTEs() error {
 		}
 	}
 	return nil
+}
+
+// Aggregates checks the rest of G3, for which the database has to name its
+// aggregate and window functions: a marker on an OR condition must not reach a
+// value that decides which rows appear. In JOIN (SELECT count(*) AS n FROM u
+// WHERE (...)) x ON x.n = 0, forgetting a condition would show more rows. has
+// reports whether a table has a column.
+func (q *Query) Aggregates(names map[string]bool, has func(table, column string) bool) error {
+	c := q.c
+	for _, tok := range c.ors {
+		for a, at := c.armOf(tok), tok; a != nil; a, at = a.parent, a.stmt {
+			p := c.placeOf(a, at)
+			if p == inWith { // the uses of a CTE are in c.ors too
+				break
+			}
+			shown := c.shown(a)
+			if p == inOther || p == inValue && !shown {
+				return c.fail(at, "a subquery with markers on OR conditions gives a value here, which can decide which rows appear; without a marker more rows could; use such a subquery in EXISTS, IN or FROM, or in the select list of the query itself")
+			}
+			if p == inValue || p == inHaving && shown {
+				continue
+			}
+			for _, cl := range c.clauses(a.lo, a.hi) {
+				if setOps[cl.kw] && cl.lo > a.lo {
+					break // the rest belongs to the next arm
+				}
+				if cl.kw != "having" && (shown || cl.kw != "select" && cl.kw != "order" && cl.kw != "window") {
+					continue
+				}
+				for i := cl.body; i < cl.hi; i++ {
+					if names[strings.ToLower(c.id(i))] && c.calls(i, has) && c.belongs(i, a) {
+						return c.fail(i, "%s(...) is computed from rows that markers on OR conditions decide on, and can decide which rows appear; without a marker more rows could; move it to the select list of the query itself, or remove the markers", c.toks[i].id)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// calls reports whether the name at i is that of a function, or could be:
+// PostgreSQL reads x.count as count(x) if x has no such column.
+func (c *compiler) calls(i int, has func(table, column string) bool) bool {
+	if c.punct(i+1, "(") {
+		return true
+	}
+	if !c.punct(i-1, ".") || c.punct(i+1, ".") {
+		return false
+	}
+	table, _ := c.column(i-2, i+1, has)
+	return table == ""
+}
+
+// role says what the rows of a subquery, or the rows that a condition keeps,
+// are for the SELECT around it.
+type role int
+
+const (
+	inRows   role = iota // they become rows, or a condition looks for one
+	inHaving             // the same, after the aggregates
+	inValue              // they become a value in every row
+	inWith               // they have a name
+	inSide               // they are one side of a UNION
+	inOther              // they decide something else, such as the LIMIT
+)
+
+// placeOf returns the role of what starts at token at in a: a relation, a
+// condition, or the statement in a subquery.
+func (c *compiler) placeOf(a *arm, at int) role {
+	cl := clause{}
+	for _, x := range c.clauses(a.lo, a.hi) {
+		if x.lo <= at {
+			cl = x
+		}
+	}
+	switch cl.kw {
+	case "with":
+		return inWith
+	case "where":
+		return inRows
+	case "having":
+		return inHaving
+	case "from", "using":
+		if !c.isStatement(at-1) || c.derived[at-1] || slices.ContainsFunc(a.conds, func(s span) bool { return s.lo <= at && at < s.hi }) {
+			return inRows
+		}
+	case "select", "order", "window", "returning", "insert", "set":
+		return inValue
+	case "", "union", "intersect": // (SELECT ...) UNION (SELECT ...); G3 rejects markers after EXCEPT
+		for i := range c.top(cl.body, at) {
+			if c.keyword(i) == "values" {
+				return inValue
+			}
+		}
+		return inSide
+	}
+	return inOther
+}
+
+// shown reports whether the values of a go into the result and nowhere else:
+// they cannot decide which rows appear.
+func (c *compiler) shown(a *arm) bool {
+	for _, b := range c.arms {
+		if b.stmt == a.stmt && (c.word(b.lo, "intersect") || c.word(b.lo, "except")) {
+			return false
+		}
+	}
+	if a.parent == nil {
+		return true
+	}
+	p := c.placeOf(a.parent, a.stmt)
+	return (p == inValue || p == inSide) && c.shown(a.parent)
 }
 
 // overlooked fails when a name follows FROM, JOIN, UPDATE or INTO but was not

@@ -21,6 +21,7 @@ func FuzzParse(f *testing.F) {
 		sql("UPDATE t SET", "@opt A", "a = 1,", "@opt B", "b = $$x$$ WHERE t.id = :id AND t.a BETWEEN 1 AND 2"),
 		"INSERT INTO docs AS d (id) VALUES (E'\\'') ON CONFLICT (id) DO UPDATE SET x = 1 WHERE d.org_id = excluded.org_id",
 		"DELETE FROM t USING u WHERE t.id = :id /* c */ -- c",
+		sql("SELECT x.count FROM (SELECT count(*) FROM t WHERE", "@opt A", "t.a", "@opt B", "OR t.b) x"),
 		"SELECT 1 FROM (a.(b))", "SELECT 1 FROM (f(1) WITH (a))",
 		"SELECT CASE WHEN a THEN b END, x[1] FROM (t NATURAL JOIN u) EXCEPT ALL (VALUES (1));",
 	} {
@@ -34,6 +35,7 @@ func FuzzParse(f *testing.F) {
 				q.Uses(func(table, column string) bool { return len(table) < len(column) })
 				q.ResultTypes(2)
 				q.MayBeNull("t", anyColumn)
+				q.Aggregates(testAggregates, anyColumn)
 			}
 		}
 		q, err := parse(src)
@@ -48,6 +50,7 @@ func FuzzParse(f *testing.F) {
 		q.NeverNull(2)
 		q.ResultTypes(2)
 		q.MayBeNull("t", anyColumn)
+		q.Aggregates(testAggregates, anyColumn)
 		sorts := false
 		all := make([]bool, len(q.Frags))
 		for i, f := range q.Frags {
