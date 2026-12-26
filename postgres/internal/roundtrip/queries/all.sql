@@ -60,3 +60,35 @@ WHERE id = :id
 INSERT INTO optional_lists (id, a_int2, a_int4, a_int8, a_float4, a_float8, a_bool, a_text, a_varchar, a_char, a_citext, a_name, a_numeric, a_uuid, a_mood, a_small)
 VALUES (:id, :a_int2, :a_int4, :a_int8, :a_float4, :a_float8, :a_bool, :a_text, :a_varchar, :a_char, :a_citext, :a_name, :a_numeric, :a_uuid, :a_mood, :a_small)
 RETURNING *;
+
+-- name: AddDocument :one
+INSERT INTO documents (id, a_json, a_jsonb, other_json, other_jsonb, plain)
+VALUES (:id, :a_json, :a_jsonb, :other_json, :other_jsonb, :plain)
+RETURNING *;
+
+-- name: PutDocument :one
+INSERT INTO documents (id, a_json, a_jsonb) VALUES (:id, :document, :document2::text::jsonb)
+ON CONFLICT (id) DO UPDATE SET other_json = :other, other_jsonb = excluded.a_jsonb
+RETURNING id, a_json AS renamed, other_json, other_jsonb;
+
+-- name: ChangeDocument :exec
+UPDATE documents SET
+  -- @opt Always
+  a_jsonb = :document,
+  -- @opt Maybe
+  other_jsonb = :other
+WHERE id = :id;
+
+-- name: FindDocument :many
+SELECT d.id, d.a_jsonb, o.a_json, o.plain FROM documents d LEFT JOIN documents o ON o.id = d.id + 1
+WHERE d.a_jsonb = :document
+  -- @opt Part
+  AND d.a_jsonb @> :part
+ORDER BY d.id;
+
+-- name: SetDocumentUnchecked :exec
+-- An expression around the value: sqlopt does not see that it is stored.
+UPDATE documents SET a_jsonb = (SELECT :document::jsonb) WHERE id = :id;
+
+-- name: GetDocument :one
+SELECT a_jsonb FROM documents WHERE id = :id;

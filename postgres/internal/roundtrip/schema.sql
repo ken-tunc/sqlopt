@@ -91,3 +91,14 @@ CREATE TABLE optional_lists (
   a_mood mood[],
   a_small small[]
 );
+
+-- JSON with a Go type, see "json" in sqlopt.json.
+CREATE DOMAIN document AS jsonb CHECK (jsonb_typeof(VALUE) = 'object');
+CREATE TABLE documents (
+  id int4 PRIMARY KEY,
+  a_json json NOT NULL,
+  a_jsonb document NOT NULL,
+  other_json json,
+  other_jsonb jsonb,
+  plain jsonb
+);

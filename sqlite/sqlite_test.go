@@ -508,3 +508,17 @@ CREATE VIEW total AS SELECT n FROM "Übrig";`)
 		}
 	}
 }
+
+// TestJSONTypes checks which columns can have a Go type for their documents.
+func TestJSONTypes(t *testing.T) {
+	s := open(t, "CREATE TABLE a (b TEXT, c text, d VARCHAR(9), e BLOB, f INTEGER)")
+	got := ""
+	for _, c := range s.Catalog().Tables[0].Columns {
+		if c.Type.JSON {
+			got += c.Name
+		}
+	}
+	if got != "bc" {
+		t.Error(got)
+	}
+}

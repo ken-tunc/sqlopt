@@ -4,5 +4,11 @@
   "out": "gen",
   "package": "gen",
   "import": "github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen",
+  "json": {
+    "documents.a_json": "github.com/ken-tunc/sqlopt/internal/testdoc.Doc",
+    "documents.a_jsonb": "github.com/ken-tunc/sqlopt/internal/testdoc.Doc",
+    "documents.other_json": "github.com/ken-tunc/sqlopt/internal/testdoc.Doc",
+    "documents.other_jsonb": "github.com/ken-tunc/sqlopt/internal/testdoc.Doc"
+  },
   "allow_dirs": ["../.."]
 }

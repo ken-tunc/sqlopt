@@ -267,6 +267,7 @@ func (s *session) loadTypes(ctx context.Context) error {
 			}
 		case t.BuiltIn:
 			out.Go = goTypes[t.Name]
+			out.JSON = t.Name == "json" || t.Name == "jsonb"
 		}
 		return out
 	}

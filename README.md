@@ -62,6 +62,7 @@ complete projects.
 |---|---|
 | `require` | table and column: every query that uses the table must compare the column with a value |
 | `types` | Go types for keys that have no foreign key |
+| `json` | Go types for JSON columns, such as `"documents.meta": "example.com/app/docmeta.Meta"` |
 | `sampled` | queries with too many combinations to check them all |
 | `allow_dirs`, `allow_imports` | exceptions from the import check |
 
@@ -79,6 +80,10 @@ Go 1.27 or later.
 For SQLite, use `sqlopt-sqlite` from the directory `sqlite`. It needs no server and
 no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
 [SPEC.md](SPEC.md#sqlite) has the details.
+
+A column listed under `json` is read and stored as your own struct. A document with a
+field that the struct does not have is an error, so nothing is lost when you write it
+back. [SPEC.md](SPEC.md#json) says how to add a field safely.
 
 Protect `sqlopt.json` and the CI configuration with a required review. They are
 what an author, human or AI, would have to change to get around the checks.

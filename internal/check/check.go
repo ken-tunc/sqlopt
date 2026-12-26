@@ -59,6 +59,7 @@ type Options struct {
 	Placeholder string
 	Require     map[string]string // table -> column, as in query.Options
 	IDs         schema.IDs
+	Docs        schema.Docs
 	// Sampled queries may have too many combinations to check them all.
 	Sampled []string
 }
@@ -75,8 +76,9 @@ type Result struct {
 // Value is the type of a parameter.
 type Value struct {
 	Type schema.Type
-	ID   string // Go type of the key, if it is one
-	Null bool   // NULL may be passed
+	ID   string        // Go type of the key, if it is one
+	Null bool          // NULL may be passed
+	Doc  schema.GoType // Go type of the document, if it is stored in a JSON column that has one
 }
 
 type checker struct {
@@ -254,11 +256,22 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 func (c *checker) values(d *Desc) ([]Value, error) {
 	cat := c.s.Catalog()
 	out := make([]Value, len(d.Params))
+	var none schema.GoType
 	for p, uses := range c.q.Uses(c.has) {
 		v := Value{Type: d.Params[p], Null: true}
 		for _, u := range uses {
 			col := cat.Column(u.Table, u.Column)
 			v.Null = v.Null && u.Stored && col != nil && !col.NotNull
+			// A cast to text, as in :v::text::jsonb, does not change what is stored.
+			if col != nil && u.Stored && (col.Type.Go == v.Type.Go || v.Type.DB == "text") {
+				doc := c.Docs[schema.Key(u.Table, u.Column)]
+				if v.Doc != none && doc != none && v.Doc != doc {
+					return nil, c.fail(u.Line, ":%s is stored as %s and as %s; use two values", c.q.Params[p], v.Doc, doc)
+				}
+				if doc != none {
+					v.Doc = doc
+				}
+			}
 			if col == nil || u.List != v.Type.Array || col.Type.Go != v.Type.Go {
 				continue
 			}
@@ -269,6 +282,9 @@ func (c *checker) values(d *Desc) ([]Value, error) {
 			if id != "" {
 				v.ID = id
 			}
+		}
+		if v.ID != "" && v.Doc != none {
+			return nil, c.fail(uses[0].Line, ":%s is used as %s and as %s; use two values", c.q.Params[p], v.ID, v.Doc)
 		}
 		out[p] = v
 	}

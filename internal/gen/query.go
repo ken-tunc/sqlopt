@@ -127,7 +127,13 @@ func (w *writer) scan(row string) string {
 	var dest []string
 	for _, c := range w.r.Columns {
 		d := "&r." + schema.GoName(c.Name)
-		if c.Type.Array {
+		_, isDoc := w.g.Docs[origin(c)]
+		switch {
+		case isDoc && c.NotNull:
+			d = "rt.ScanJSON(" + d + ")"
+		case isDoc:
+			d = "rt.ScanNullJSON(" + d + ")"
+		case c.Type.Array:
 			d = "rt.ScanArray(" + d + ")"
 		}
 		dest = append(dest, d)
@@ -207,6 +213,18 @@ func (w *writer) args(frag int) (sig, set string) {
 			name += "_"
 		}
 		used[name] = true
+		if sig != "" {
+			sig += ", "
+		}
+		if v.Doc != (schema.GoType{}) {
+			t, call := w.g.doc(w.page, v.Doc), "SetJSON"
+			if v.Null {
+				t, call = "*"+t, "SetNullJSON"
+			}
+			sig += name + " " + t
+			set += fmt.Sprintf("rt.%s(s, %d, %s)\n", call, p, name)
+			continue
+		}
 		t, value := w.g.typeOf(w.page, v.Type, v.ID), name
 		switch {
 		case v.Type.Array && v.Null:
@@ -217,9 +235,6 @@ func (w *writer) args(frag int) (sig, set string) {
 			value = "rt.Bytes(" + name + ")"
 		case v.Null && !nullable(v.Type):
 			t = "*" + t
-		}
-		if sig != "" {
-			sig += ", "
 		}
 		sig += name + " " + t
 		set += fmt.Sprintf("s.Set(%d, %s)\n", p, value)

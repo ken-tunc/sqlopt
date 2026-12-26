@@ -157,6 +157,53 @@ needs real data. For each query:
   stored as it is; what comes back is in UTC.
 - Types without a Go counterpart are an error where a query uses them.
 
+### JSON
+
+`json` and `jsonb` are `[]byte`. Under `json`, `sqlopt.json` can name a Go type for the
+documents in a column, with its import path:
+
+```json
+"json": {"documents.meta": "example.com/app/docmeta.Meta"}
+```
+
+- Results have a `docmeta.Meta`, or a `*docmeta.Meta` where the column may be NULL.
+- A value stored in the column has that type: in `VALUES (...)` of an INSERT, and in
+  `SET meta = :meta`. For a nullable column, a nil pointer stores NULL.
+- Elsewhere a value stays `[]byte`. In `meta @> :part` it is only a part of a document,
+  and a struct would add all its empty fields. An expression such as `meta->'author'`
+  stays `[]byte` too, and so does a column of a UNION.
+- `gen` reports an error if the column or the type does not exist, or if the package of
+  the type uses the generated package, which has to import it. So the type cannot use
+  ID types such as `UserID`.
+- In SQLite, this works for columns declared as `TEXT`, which are `string` otherwise.
+
+The conversion is that of `encoding/json/v2`. Reading is strict, because whatever the
+type cannot hold would be lost when the document is written back:
+
+- A field that the type does not have is an error. So are a name that differs only in
+  case, a name that occurs twice, and a value of another type.
+- JSON `null` as the whole document is an error, for reading and for storing. It is not
+  the same as NULL, and Go would make an empty struct of it.
+
+To add a field while old and new instances of your program run at the same time:
+
+1. Add the field to the type, marked `omitzero`, and deploy that everywhere the column is
+   read. The field is not written while it is empty.
+2. Then deploy the code that sets it.
+
+What this does not guarantee:
+
+- That the documents already stored fit the type. One that does not is an error when it
+  is read.
+- That every document stored has the type. sqlopt does not see that a value is stored if
+  an expression is around it, as in `SET meta = coalesce(:meta, meta)`,
+  `SET (meta, title) = (:meta, :title)` or `INSERT ... SELECT :meta`. The value is `[]byte`
+  then. A view has columns of its own, which need their own entries to have a type.
+- That a missing field is noticed, or `null` in a field. Go leaves the field empty.
+- That a number keeps digits that its Go type cannot hold, such as those of a long
+  decimal in a `float64`.
+- Any of this for a type with its own `UnmarshalJSON`, inside that method.
+
 ### SQLite
 
 SQLite knows the types of columns, but not those of values and expressions. It also
@@ -274,6 +321,9 @@ What to know about the theorems on whole queries:
   pointer is never NULL.
 - Random values of every supported type go through the real driver and back.
   Preparing a statement does not prove that the driver can encode its values.
+- Random documents are stored in JSON columns in every way that sqlopt recognises, and must
+  come back the same. With one unknown field added at a random place, reading them must
+  fail and name the field.
 - Go code that must not compile is compiled, and has to fail for the right reason.
 - `make fuzz` feeds arbitrary text: no crash, no endless loop, no lost token.
 - `make mutate` breaks the code in one place at a time. The tests must notice

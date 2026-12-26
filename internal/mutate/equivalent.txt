@@ -43,3 +43,4 @@ query/facts.go returnsWritten: i < last.hi => <= # nothing follows the last clau
 query/facts.go fromSubquery: lo < a.lo => <= # a statement never starts at the parenthesis around it
 query/facts.go fromSubquery: a.lo < c.match[lo] => <= # a statement never starts at a closing parenthesis
 query/facts.go column: lo >= a.conflicts[0].lo => > # the first token is the word CONFLICT, not a column
+cli/json.go findTypes: remove pkgs[t.Import] = p # reading a package again only takes longer

@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"go/types"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -28,6 +30,7 @@ type Input struct {
 	Placeholder string
 	Catalog     *schema.Catalog
 	IDs         schema.IDs
+	Docs        schema.Docs
 	Files       []File
 }
 
@@ -41,7 +44,9 @@ type generator struct {
 	Input
 	files  map[string][]byte
 	decls  map[string]string // Go name -> what needs it
+	names  map[string]string // name of an imported package -> its path
 	arrays bool
+	docs   bool
 }
 
 // Generate returns the files of the package by relative path.
@@ -50,6 +55,7 @@ func Generate(in Input) (map[string][]byte, error) {
 	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows"} {
 		g.decls[n] = "sqlopt itself"
 	}
+	g.names = map[string]string{"context": "context", "time": "time", "sql": "database/sql", "rt": in.Import + "/internal/rt"}
 	if err := g.models(); err != nil {
 		return nil, err
 	}
@@ -77,18 +83,21 @@ func Generate(in Input) (map[string][]byte, error) {
 	if g.arrays {
 		g.files["internal/rt/array.go"] = append([]byte(Header), rt.ArraySource...)
 	}
+	if g.docs {
+		g.files["internal/rt/json.go"] = append([]byte(Header), rt.JSONSource...)
+	}
 	return g.files, nil
 }
 
 // page is a file being written.
 type page struct {
 	strings.Builder
-	imports map[string]struct{}
+	imports map[string]string // path -> name, "" for the usual one
 }
 
-func (g *generator) page() *page { return &page{imports: map[string]struct{}{}} }
+func (g *generator) page() *page { return &page{imports: map[string]string{}} }
 
-func (p *page) use(pkg string) { p.imports[pkg] = struct{}{} }
+func (p *page) use(pkg string) { p.imports[pkg] = "" }
 
 func (p *page) f(format string, a ...any) { fmt.Fprintf(p, format, a...) }
 
@@ -97,10 +106,7 @@ func (g *generator) emit(name string, p *page) error {
 	b.WriteString(Header + "package " + g.Package + "\n\n")
 	b.WriteString("import (\n")
 	for _, im := range slices.Sorted(maps.Keys(p.imports)) {
-		if im == g.DriverPkg {
-			b.WriteString("_ ")
-		}
-		fmt.Fprintf(&b, "%q\n", im)
+		fmt.Fprintf(&b, "%s %q\n", p.imports[im], im)
 	}
 	b.WriteString(")\n\n")
 	b.WriteString(p.String())
@@ -140,19 +146,47 @@ func (g *generator) typeOf(p *page, t schema.Type, id string) string {
 	return name
 }
 
+// plain are the package names that cannot be the name of something else in the
+// generated code, unless they are predeclared.
+var plain = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// name returns the name under which the package of t is imported.
+func (g *generator) name(t schema.GoType) string {
+	base := t.Package
+	if !plain.MatchString(base) || types.Universe.Lookup(base) != nil {
+		base = "json"
+	}
+	name := base
+	for n := 2; g.names[name] != "" && g.names[name] != t.Import; n++ {
+		name = fmt.Sprintf("%s%d", base, n)
+	}
+	g.names[name] = t.Import
+	return name
+}
+
+// doc returns the Go type of a document.
+func (g *generator) doc(p *page, t schema.GoType) string {
+	g.docs = true
+	name := g.name(t)
+	p.imports[t.Import] = name
+	if name == path.Base(t.Import) {
+		p.imports[t.Import] = ""
+	}
+	return name + "." + t.Name
+}
+
 // nullable reports whether nil already means NULL.
 func nullable(t schema.Type) bool { return t.Array || t.Go == "[]byte" }
 
-func (g *generator) id(c schema.Column) string {
-	if c.Table == "" {
-		return ""
-	}
-	name := c.Name
+// origin names the column that a result column shows. It is in no list if there is none.
+func origin(c schema.Column) string {
 	if c.From != "" {
-		name = c.From
+		return schema.Key(c.Table, c.From)
 	}
-	return g.IDs[schema.Key(c.Table, name)]
+	return schema.Key(c.Table, c.Name)
 }
+
+func (g *generator) id(c schema.Column) string { return g.IDs[origin(c)] }
 
 func (g *generator) fields(p *page, cols []schema.Column) error {
 	seen := map[string]bool{}
@@ -162,8 +196,14 @@ func (g *generator) fields(p *page, cols []schema.Column) error {
 			return fmt.Errorf("two columns become the Go name %s; rename one with AS", n)
 		}
 		seen[n] = true
-		t := g.typeOf(p, c.Type, g.id(c))
-		if !c.NotNull && !nullable(c.Type) {
+		var t string
+		doc, isDoc := g.Docs[origin(c)]
+		if isDoc {
+			t = g.doc(p, doc)
+		} else {
+			t = g.typeOf(p, c.Type, g.id(c))
+		}
+		if !c.NotNull && (isDoc || !nullable(c.Type)) {
 			t = "*" + t
 		}
 		p.f("%s %s\n", n, t)
@@ -236,9 +276,10 @@ func (g *generator) models() error {
 
 func (g *generator) handle(defs []string) error {
 	p := g.page()
-	for _, im := range []string{"context", "database/sql", g.DriverPkg, g.Import + "/internal/rt"} {
+	for _, im := range []string{"context", "database/sql", g.Import + "/internal/rt"} {
 		p.use(im)
 	}
+	p.imports[g.DriverPkg] = "_"
 	p.f(handleSource, g.Driver, strings.Join(defs, ", "))
 	return g.emit("db.go", p)
 }

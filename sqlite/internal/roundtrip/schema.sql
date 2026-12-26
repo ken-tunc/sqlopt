@@ -37,3 +37,13 @@ CREATE TABLE optional (
   a_boolean BOOLEAN,
   a_bool BOOL
 );
+
+-- JSON with a Go type, see "json" in sqlopt.json.
+CREATE TABLE documents (
+  id INTEGER PRIMARY KEY,
+  a_json TEXT NOT NULL,
+  a_jsonb TEXT NOT NULL,
+  other_json TEXT,
+  other_jsonb TEXT,
+  plain TEXT
+);
