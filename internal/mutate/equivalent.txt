@@ -9,6 +9,7 @@ query/rules.go checkCTEs: r.pos < w.hi => <= # w.hi is a comma, a parenthesis or
 query/rules.go checkCTEs: i < w.hi => <= # w.hi is outside the CTE and in no fragment inside it
 query/scope.go word: i >= 0 => > # token 0 starts the statement and is no word that is looked for
 query/scope.go clauses: literal 1 + 1 (8) # nothing reads the body of ON CONFLICT
+query/scope.go clauses: literal 1 + 1 (9) # the first word after WINDOW is a name, which nothing reads
 query/scope.go analyze: s.lo <= lo => < # lo is inside parentheses, so it is never the first token of a condition
 query/scope.go analyze: lo < s.hi => <= # a condition ends at a keyword or a parenthesis, not inside a subquery
 query/scope.go nested: i < hi => <= # hi is a keyword or a closing parenthesis

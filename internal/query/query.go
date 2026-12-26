@@ -43,7 +43,11 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 		if strings.Contains(table, ".") {
 			return nil, fmt.Errorf("require: write %q without the schema; it applies to every schema", table)
 		}
-		req[strings.ToLower(table)] = column
+		table = strings.ToLower(table)
+		if old, ok := req[table]; ok && old != column {
+			return nil, fmt.Errorf("require: %q is listed twice with different columns; case does not matter", table)
+		}
+		req[table] = column
 	}
 	raws, err := lexFile(file, src, o.Lex)
 	if err != nil {

@@ -85,6 +85,8 @@ Details that are easy to miss:
   to another tenant.
 - G7 rejects `INSERT OR REPLACE` and `UPDATE OR REPLACE` on a listed table for the
   same reason, and a listed table whose columns are renamed, as in `docs AS d(a, b)`.
+- As a second line of defense, the name of a listed table, or of a CTE with markers,
+  after FROM, JOIN, UPDATE or INTO is an error if it was not read as a table there.
 - When sqlopt cannot tell, it rejects.
 
 ## Properties

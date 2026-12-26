@@ -195,6 +195,24 @@ func TestRejects(t *testing.T) {
 		{"G7 update or replace", "UPDATE OR REPLACE docs SET x = 1 WHERE org_id = :org", "OR REPLACE on docs"},
 		{"G7 update or ignore", "UPDATE OR IGNORE docs SET x = 1 WHERE id = :id", "docs.org_id = :param"},
 		{"G7 renamed columns", "SELECT 1 FROM docs AS d(org_id, id) WHERE d.org_id = :org", "cannot be renamed"},
+		{"G7 renamed columns after ONLY ()", "SELECT 1 FROM ONLY (docs) AS d(org_id, id) WHERE org_id = :org", "cannot be renamed"},
+		{"G7 join in ONLY ()", "SELECT 1 FROM ONLY (t JOIN docs d ON true)", "one table expected"},
+		{"G7 renamed columns after *", "SELECT 1 FROM docs * AS d(org_id, id) WHERE org_id = :org", "cannot be renamed"},
+		{"G7 replace after WITH", "WITH v AS (SELECT 1) REPLACE INTO docs (id, org_id) VALUES (:id, :org)", "REPLACE is not supported"},
+		{"G7 upsert before UNION", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 UNION SELECT 1 WHERE docs.org_id = :org", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 joins after a column named conflict", "SELECT 1 FROM t JOIN u ON conflict JOIN docs d ON true", "d.org_id = :param"},
+		{"G7 joins after an alias named window", "SELECT 1 FROM t window JOIN docs d ON true", "d.org_id = :param"},
+		{"G7 joins after a function named conflict", "SELECT 1 FROM t JOIN u ON conflict(1) JOIN docs d ON true", "cannot tell how the table docs"},
+		{"G7 with a schema, not read", "SELECT 1 FROM t JOIN u ON conflict(1) JOIN LATERAL public.docs d ON true", "cannot tell how the table docs"},
+		{"G7 in parentheses, not read", "SELECT 1 FROM t JOIN u ON conflict(1) JOIN (docs d JOIN v ON true) ON true", "cannot tell how the table docs"},
+		{"G7 ONLY, not read", "SELECT 1 FROM t JOIN u ON conflict(1) JOIN ONLY docs d ON true", "cannot tell how the table docs"},
+		{"G7 column like a listed table", "SELECT 1 FROM t WHERE t.a IS DISTINCT FROM docs", "cannot tell how the table docs"},
+		{"G3 a table that was not read", sql("WITH w AS (SELECT * FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t JOIN u ON conflict(1) JOIN w ON true"), "cannot tell how the table w"},
+		{"G7 the same table again, not read", "SELECT 1 FROM docs JOIN u ON conflict(1) JOIN docs ON true WHERE docs.org_id = :org", "cannot tell how the table docs"},
+		{"G7 SELECT INTO", "SELECT 1 INTO docs FROM t", "cannot tell how the table docs"},
+		{"G7 a second UPDATE", "SELECT 1 FROM t FOR UPDATE docs", "cannot tell how the table docs"},
+		{"G7 upsert on a constraint", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT ON CONSTRAINT k DO UPDATE SET x = 1", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 upsert on any conflict", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT DO UPDATE SET x = 1", "ON CONFLICT DO UPDATE on docs"},
 		{"G7 column named as", "SELECT d.as FROM docs d", "d.org_id = :param"},
 		{"G7 label as", "SELECT 1 AS as FROM docs d", "d.org_id = :param"},
 		{"G7 IN without parentheses", "SELECT 1 FROM t WHERE t.id IN docs", "after IN"},
@@ -388,6 +406,15 @@ func TestAccepts(t *testing.T) {
 		"INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = :org ON CONFLICT (k) DO UPDATE SET x = 2 WHERE docs.org_id = :org",
 		"INSERT OR REPLACE INTO t (id) VALUES (:id)",
 		"(SELECT 1 FROM t) FOR UPDATE",
+		"SELECT 1 FROM t WHERE t.a IS DISTINCT FROM t.docs",
+		"SELECT 1 FROM t JOIN u ON conflict JOIN v ON true",
+		"SELECT sum(t.a) OVER w FROM t WINDOW w AS (ORDER BY t.b)",
+		"INSERT INTO t (id) VALUES (:id) ON CONFLICT DO NOTHING",
+		"INSERT INTO t (id) VALUES (:id) ON CONFLICT ON CONSTRAINT k DO UPDATE SET x = 1",
+		"SELECT 1 FROM ONLY (public.docs) AS d WHERE d.org_id = :org",
+		"SELECT 1 FROM ONLY (docs) WHERE docs.org_id = :org",
+		"SELECT replace(t.a, 'a', 'b') FROM t",
+		"SELECT 1 FROM docs * d WHERE d.org_id = :org",
 		"SELECT E'a'\n'b\\'c' FROM t",
 		"SELECT 'a'\n'b\\' FROM t",
 		"SELECT E'a' 'b\\' FROM t",
@@ -506,6 +533,9 @@ func TestRender(t *testing.T) {
 			"B": "SELECT 1 FROM t WHERE t.x AND CASE WHEN t.b BETWEEN 1 AND 2 AND t.c THEN t.d END AND t.f []",
 			"C": "SELECT 1 FROM t WHERE t.x AND t.e BETWEEN 3 AND 4 AND t.f []",
 		}},
+		{sql("SELECT sum(t.a) OVER w FROM t WHERE t.x", "@opt A", "AND t.a = 1 WINDOW w AS (ORDER BY t.b)"), map[string]string{
+			"": "SELECT sum(t.a) OVER w FROM t WHERE t.x WINDOW w AS (ORDER BY t.b) []",
+		}},
 		{sql("SELECT 1 FROM t WHERE \"or\" = 1 AND t.or = 2", "@opt A", "AND t.a"), map[string]string{
 			"": "SELECT 1 FROM t WHERE \"or\" = 1 AND t.or = 2 []",
 		}},
@@ -617,6 +647,15 @@ func TestRequire(t *testing.T) {
 		_, err := Parse("q.sql", "-- name: Q :many\nSELECT 1 FROM docs", Options{Lex: pg.Lex, Require: map[string]string{c.table: "org_id"}})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want %q, got %v", c.table, c.want, err)
+		}
+	}
+}
+
+func TestRequireTwice(t *testing.T) {
+	for column, want := range map[string]string{"org_id": "docs.org_id = :param", "tenant_id": "listed twice"} {
+		_, err := Parse("q.sql", "-- name: Q :many\nSELECT 1 FROM docs", Options{Lex: pg.Lex, Require: map[string]string{"docs": "org_id", "Docs": column}})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", column, want, err)
 		}
 	}
 }

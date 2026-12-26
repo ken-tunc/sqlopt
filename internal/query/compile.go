@@ -28,7 +28,8 @@ type compiler struct {
 	match []int
 	arms  []*arm
 	ctes  []*cte
-	outer []span // outer joins: their ON and the side that can be NULL
+	read  map[int]bool // tokens where the name of a table was read
+	outer []span       // outer joins: their ON and the side that can be NULL
 	frags []fragInfo
 	owner []int    // innermost name around every token, 0 for none
 	names []string // parameters
@@ -64,7 +65,7 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	if n := len(raw.toks); n > 0 && raw.toks[n-1].punct(";") && raw.toks[n-1].mark == nil {
 		raw.toks = raw.toks[:n-1]
 	}
-	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}}
+	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}}
 	if len(c.toks) == 0 {
 		return nil, c.fail(0, "empty query")
 	}
@@ -80,6 +81,9 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 		// The checks below do not see relations used by these commands.
 		if kw := c.keyword(i); kw == "table" || kw == "merge" {
 			return nil, c.fail(i, "%s is not supported", strings.ToUpper(t.text))
+		}
+		if c.keyword(i) == "replace" && c.word(i+1, "into") && !c.word(i-1, "or") { // WITH ... REPLACE INTO t
+			return nil, c.fail(i, "REPLACE is not supported; use INSERT OR REPLACE")
 		}
 		if c.keyword(i) == "in" && !c.punct(i+1, "(") && !c.inPosition(i) { // SQLite reads a table here
 			return nil, c.fail(i, "something in parentheses is needed after IN")

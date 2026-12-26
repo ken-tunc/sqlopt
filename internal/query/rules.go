@@ -48,6 +48,9 @@ func (c *compiler) checkCTEs() error {
 			}
 		}
 	}
+	if err := c.overlooked(func(name string) bool { marked, _ := find(name); return marked }); err != nil {
+		return err
+	}
 	for _, a := range c.arms {
 		for _, r := range a.refs {
 			marked, or := find(r.table)
@@ -70,9 +73,39 @@ func (c *compiler) checkCTEs() error {
 	return nil
 }
 
+// overlooked fails when a name follows FROM, JOIN, UPDATE or INTO but was not
+// read as a table. The checks of the names in listed would not see that use. It
+// is a second line of defense: SQL that ends up here is read wrongly elsewhere.
+func (c *compiler) overlooked(listed func(name string) bool) error {
+	for i := range c.toks {
+		switch {
+		case c.word(i, "from"), c.word(i, "join"), c.word(i, "update"), c.word(i, "into"):
+		default:
+			continue
+		}
+		for i++; c.word(i, "only") || c.word(i, "lateral") || c.punct(i, "("); {
+			i++
+		}
+		if c.read[i] {
+			continue
+		}
+		name, end := c.dotted(i)
+		column := end > i+1 && slices.ContainsFunc(c.arms, func(a *arm) bool { // IS DISTINCT FROM d.docs
+			return slices.ContainsFunc(a.refs, func(r *tableRef) bool { return r.alias == c.id(i) })
+		})
+		if listed(name) && !column {
+			return c.fail(i, "cannot tell how the table %s is used here; if this is a column, write its table before it", name)
+		}
+	}
+	return nil
+}
+
 // required checks that every use of a listed table is filtered by the listed
 // column, by a condition that no @opt can remove.
 func (c *compiler) required(req map[string]string) error {
+	if err := c.overlooked(func(name string) bool { return req[strings.ToLower(name)] != "" }); err != nil {
+		return err
+	}
 	ok := map[*tableRef]bool{}
 	type edge struct{ from, to *tableRef } // from filtered => to filtered
 	var edges []edge

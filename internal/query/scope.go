@@ -47,6 +47,7 @@ type cte struct {
 func (c *compiler) insertTarget(lo, hi int) (name, alias string) {
 	for i := range c.top(lo, hi) {
 		if c.word(i, "into") {
+			c.read[i+1] = true
 			name, i = c.dotted(i + 1)
 			if c.word(i, "as") {
 				return name, c.id(i + 1)
@@ -165,7 +166,7 @@ var (
 	setOps         = set("union", "intersect", "except")
 	afterStatement = set("order", "limit", "offset", "fetch", "for")
 	// tails are the clauses in which sqlopt only copies.
-	tails = set("limit", "offset", "fetch", "for", "window", "returning")
+	tails = set("limit", "offset", "fetch", "for", "returning")
 )
 
 func set(words ...string) map[string]bool {
@@ -221,7 +222,11 @@ func (c *compiler) clauses(lo, hi int) []clause {
 				start(i, 2)
 			}
 		case kw == "on":
-			if c.word(i+1, "conflict") {
+			if c.word(i+1, "conflict") && (c.punct(i+2, "(") || c.word(i+2, "on") || c.word(i+2, "do")) { // else a column
+				start(i, 1)
+			}
+		case kw == "window":
+			if c.word(i+2, "as") { // else an alias
 				start(i, 1)
 			}
 		}
@@ -293,6 +298,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			// ON CONFLICT of an INSERT comes after the last arm.
 			a = &arm{parent: parent, lo: cl.lo, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
 			c.arms = append(c.arms, a)
+			conflict, update = false, false
 		}
 		if err := c.nested(cl.body, cl.hi, a); err != nil {
 			return err
@@ -415,6 +421,13 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 	switch {
 	case i >= hi:
 		return i, c.fail(i-1, "relation expected")
+	case c.word(i-1, "only") && c.punct(i, "("): // ONLY (docs)
+		c.read[i+1] = true
+		name, end := c.dotted(i + 1)
+		if end != c.match[i] {
+			return i, c.fail(i, "one table expected in ONLY (...)")
+		}
+		r.table, r.alias, i = name, name, end+1
 	case c.isStatement(i):
 		i = c.match[i] + 1
 	case c.punct(i, "("): // (a JOIN b ON ...)
@@ -429,6 +442,7 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 	case c.id(i) == "":
 		return i, c.fail(i, "relation expected, found %q", c.toks[i].text)
 	default:
+		c.read[i] = true
 		r.table, i = c.dotted(i)
 		r.alias = r.table
 		if c.punct(i, "(") { // a function
@@ -436,6 +450,8 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 			if c.word(i, "with") && c.word(i+1, "ordinality") {
 				i += 2
 			}
+		} else if i < hi && c.toks[i].text == "*" { // PostgreSQL: docs * AS d
+			i++
 		}
 	}
 	if c.word(i, "as") {
