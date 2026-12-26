@@ -12,3 +12,14 @@ query/scope.go clauses: literal 1 + 1 (9) # the first word after WINDOW is a nam
 query/scope.go analyze: s.lo <= lo => < # lo is inside parentheses, so it is never the first token of a condition
 query/scope.go analyze: lo < s.hi => <= # a condition ends at a keyword or a parenthesis, not inside a subquery
 query/scope.go nested: i < hi => <= # hi is a keyword or a closing parenthesis
+query/facts.go neverNull: (c.word(end, "filter") || c.word(end, "over")) && c.punct(end+1, "(") => left only # without a parenthesis the match is -1, and no item ends at token 0
+query/facts.go values: i < cl.hi => <= # cl.hi is the keyword of the next clause
+query/facts.go inList: i >= 0 => > # a parenthesis at token 0 does not follow IN
+query/facts.go inList: m < i => <= # no parenthesis matches itself
+query/facts.go column: x.lo <= lo => < # a statement starts with a keyword, not with a column
+query/facts.go column: lo < x.hi => <= # hi is a parenthesis or the end
+cli/cli.go write: literal 0o755 + 1 # permission of others, after the umask of the user
+cli/cli.go write: literal 0o644 + 1 # permission of others, after the umask of the user
+cli/lint.go reachSQL: remove why[p] = "go list does not find it" # go list -e reports every package it is asked for; this is a guard
+query/facts.go operator: i >= 0 => > # a statement does not start with an operator
+query/facts.go readsCTE: r.pos >= w.hi => > # w.hi is a comma or a keyword, never a relation

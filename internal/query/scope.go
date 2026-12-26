@@ -22,7 +22,7 @@ type span struct{ lo, hi int }
 type arm struct {
 	parent *arm
 	kind   string // insert, update, delete or "" for the rest
-	lo     int
+	lo, hi int
 	refs   []*tableRef
 	where  span
 	except bool   // on the right of an EXCEPT
@@ -39,8 +39,9 @@ type arm struct {
 type cte struct {
 	name string
 	span
-	marked bool // contains markers, directly or through another cte
-	or     bool // the same for markers on OR conditions
+	recursive bool
+	marked    bool // contains markers, directly or through another cte
+	or        bool // the same for markers on OR conditions
 }
 
 // insertTarget returns the table name after INSERT [OR x] INTO, and its alias.
@@ -242,7 +243,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 
 // analyze records every arm and relation below [lo,hi).
 func (c *compiler) analyze(lo, hi int, parent *arm) error {
-	a := &arm{parent: parent, lo: lo}
+	a := &arm{parent: parent, lo: lo, hi: hi}
 	if parent != nil {
 		for _, s := range parent.conds {
 			a.condition = a.condition || s.lo <= lo && lo < s.hi
@@ -276,6 +277,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 				return err
 			}
 		case "with":
+			recursive := c.word(cl.body, "recursive")
 			for _, it := range c.splitComma(cl.body, cl.hi) {
 				if c.word(it.lo, "recursive") {
 					it.lo++
@@ -283,7 +285,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 				if it.lo < it.hi && c.toks[it.lo].kind == tString { // SQLite reads a name here
 					return c.fail(it.lo, "write the name %s without single quotes", c.toks[it.lo].text)
 				}
-				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, marked: c.marked(it.lo, it.hi)})
+				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, recursive: recursive, marked: c.marked(it.lo, it.hi)})
 			}
 		case "on":
 			conflict, update = true, false
@@ -306,7 +308,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 		case "union", "intersect", "except":
 			// INTERSECT binds tighter than EXCEPT, so every later arm counts.
 			// ON CONFLICT of an INSERT comes after the last arm.
-			a = &arm{parent: parent, lo: cl.lo, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
+			a = &arm{parent: parent, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
 			c.arms = append(c.arms, a)
 			conflict, update = false, false
 		}

@@ -93,12 +93,12 @@ func TestRender(t *testing.T) {
 		}, "SELECT d.id FROM docs d JOIN favs f ON f.doc = d.id AND f.folder = $1 WHERE d.org = $2 AND f.added >= $3 AND (FALSE) ORDER BY d.id",
 			[]any{"folder", "org", "since"}},
 		{"sort keys in the order they were chosen", func(s *State) {
-			s.OrderBy([]Order{NewOrder(s, 6, false)})
-			s.OrderBy([]Order{NewOrder(s, 5, true)})
+			s.OrderBy(NewOrder(s, 6, false))
+			s.OrderBy(NewOrder(s, 5, true))
 		}, "SELECT d.id FROM docs d WHERE d.org = $1 AND (FALSE) ORDER BY d.due ASC NULLS LAST, d.title DESC, d.id", []any{"org"}},
 		{"sort key of a selected JOIN", func(s *State) {
 			s.Select(1)
-			s.OrderBy([]Order{NewOrder(s, 7, false)})
+			s.OrderBy(NewOrder(s, 7, false))
 		}, "SELECT d.id FROM docs d JOIN favs f ON f.doc = d.id AND f.folder = $1 WHERE d.org = $2 AND (FALSE) ORDER BY f.added ASC, d.id", []any{nil, "org"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -129,11 +129,11 @@ func TestMisuseIsAnError(t *testing.T) {
 		want  string
 	}{
 		{"fragment without its JOIN", func(s *State) { s.Select(2) }, "Since needs InFolder"},
-		{"sort key without its JOIN", func(s *State) { s.OrderBy([]Order{NewOrder(s, 7, false)}) }, "Added needs InFolder"},
+		{"sort key without its JOIN", func(s *State) { s.OrderBy(NewOrder(s, 7, false)) }, "Added needs InFolder"},
 		{"fragment twice", func(s *State) { s.Select(3); s.Select(3) }, "Own was selected twice"},
-		{"sort key twice", func(s *State) { s.OrderBy([]Order{NewOrder(s, 5, false), NewOrder(s, 5, true)}) }, "Title was chosen twice"},
-		{"sort key of another query", func(s *State) { s.OrderBy([]Order{NewOrder(start(nil), 5, false)}) }, "belongs to another query"},
-		{"zero sort key", func(s *State) { s.OrderBy([]Order{{}}) }, "is empty"},
+		{"sort key twice", func(s *State) { s.OrderBy(NewOrder(s, 5, false), NewOrder(s, 5, true)) }, "Title was chosen twice"},
+		{"sort key of another query", func(s *State) { s.OrderBy(NewOrder(start(nil), 5, false)) }, "belongs to another query"},
+		{"zero sort key", func(s *State) { s.OrderBy(Order{}) }, "is empty"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := start(nil)
@@ -148,7 +148,7 @@ func TestMisuseIsAnError(t *testing.T) {
 	}
 	for name, f := range map[string]func(){
 		"Select":  func() { (*State)(nil).Select(1) },
-		"OrderBy": func() { (*State)(nil).OrderBy(nil) },
+		"OrderBy": func() { (*State)(nil).OrderBy() },
 	} {
 		func() {
 			defer func() {
@@ -194,13 +194,30 @@ type fakeDB struct {
 	args []driver.NamedValue
 	open int
 	read int // rows of the last query
+
+	refuse   string // text that Prepare does not accept
+	prepared []string
+	closed   int
 }
+
+type fakeStmt struct {
+	driver.Stmt
+	f *fakeDB
+}
+
+func (s *fakeStmt) Close() error { s.f.closed++; return nil }
 
 func (f *fakeDB) Connect(context.Context) (driver.Conn, error) { return f, nil }
 func (f *fakeDB) Driver() driver.Driver                        { return nil }
-func (f *fakeDB) Prepare(string) (driver.Stmt, error)          { return nil, errors.New("unused") }
-func (f *fakeDB) Begin() (driver.Tx, error)                    { return nil, errors.New("unused") }
-func (f *fakeDB) Close() error                                 { return nil }
+func (f *fakeDB) Prepare(q string) (driver.Stmt, error) {
+	if f.refuse != "" && strings.Contains(q, f.refuse) {
+		return nil, errors.New("no such column")
+	}
+	f.prepared = append(f.prepared, q)
+	return &fakeStmt{f: f}, nil
+}
+func (f *fakeDB) Begin() (driver.Tx, error) { return nil, errors.New("unused") }
+func (f *fakeDB) Close() error              { return nil }
 func (f *fakeDB) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	f.text, f.args = q, args
 	f.open++
@@ -289,5 +306,37 @@ func TestMisuseNeverReachesTheDatabase(t *testing.T) {
 	_, err2 := Exec(ctx, bad())
 	if err1 == nil || err2 == nil || f.text != "" {
 		t.Errorf("%v, %v, ran %q", err1, err2, f.text)
+	}
+}
+
+func TestBytes(t *testing.T) {
+	if got := Bytes(nil); got == nil || len(got) != 0 {
+		t.Error("nil would be NULL")
+	}
+	if got := Bytes([]byte("a")); string(got) != "a" {
+		t.Error(got)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeDB{}
+	db := sql.OpenDB(f)
+	defer db.Close()
+	a := &Query{Name: "A", Placeholder: "$", Params: []string{"p"}, Frags: []Frag{{}, {Name: "X"}, {Name: "K", Sort: true, Parent: 1}}, Body: []Node{
+		text("SELECT "), {Kind: Opt, Frag: 1, Nodes: []Node{param(0), text(" ")}},
+		{Kind: List, Prefix: "ORDER BY ", Sep: ", ", Nodes: []Node{{Kind: Sort, Frag: 2, Nodes: []Node{text("k")}}}},
+	}}
+	b := &Query{Name: "B", Frags: []Frag{{}}, Body: []Node{text("DELETE")}}
+	if err := Check(ctx, db, []*Query{a, b}); err != nil || !reflect.DeepEqual(f.prepared, []string{"SELECT $1 ORDER BY k ASC", "DELETE"}) || f.closed != 2 {
+		t.Error(err, f.prepared, f.closed)
+	}
+	f.refuse = "E"
+	if err := Check(ctx, db, []*Query{a, b}); err == nil || err.Error() != "A: no such column\nB: no such column" {
+		t.Error(err)
+	}
+	broken := &Query{Name: "C", Frags: []Frag{{}}, Body: []Node{{Kind: List, Needed: true}}}
+	if err := Check(ctx, db, []*Query{broken}); !errors.Is(err, ErrNothingToSet) {
+		t.Error(err)
 	}
 }

@@ -1,0 +1,344 @@
+package check
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ken-tunc/sqlopt/internal/query"
+	"github.com/ken-tunc/sqlopt/internal/rt"
+	"github.com/ken-tunc/sqlopt/internal/schema"
+)
+
+var (
+	number = schema.Type{DB: "bigint", Go: "int64"}
+	small  = schema.Type{DB: "integer", Go: "int32"}
+	list   = schema.Type{DB: "bigint[]", Go: "int64", Array: true}
+	text   = schema.Type{DB: "text", Go: "string"}
+	point  = schema.Type{DB: "point"}
+)
+
+func column(table, name string, t schema.Type, notNull bool) schema.Column {
+	return schema.Column{Table: table, Name: name, Type: t, NotNull: notNull}
+}
+
+var catalog = &schema.Catalog{Tables: []schema.Table{
+	{Name: "docs", Columns: []schema.Column{column("docs", "id", number, true), column("docs", "org", number, true),
+		column("docs", "owner", number, true), column("docs", "note", text, false), column("docs", "up", number, false), column("docs", "size", number, true)}},
+	{Name: "users", Columns: []schema.Column{column("users", "id", number, true)}},
+	{Name: "recent", Columns: []schema.Column{column("recent", "id", number, false), column("recent", "org", number, false)}, Reads: []string{"users", "docs"}},
+	{Name: "mine", Columns: []schema.Column{column("mine", "id", number, false), column("mine", "org", number, false)}, Reads: []string{"docs"}},
+	{Name: "people", Columns: []schema.Column{column("people", "id", number, false)}, Reads: []string{"users"}},
+}}
+
+// fake is a database that finds nothing wrong, unless told otherwise.
+type fake struct {
+	params  []schema.Type
+	columns []schema.Column
+	tables  []string
+
+	describe  func(sql string) (*Desc, error)
+	canonical func(sql string) (string, error)
+	noTables  error
+	sampled   []string
+	seen      []string
+}
+
+func (f *fake) Catalog() *schema.Catalog { return catalog }
+func (f *fake) Close() error             { return nil }
+
+func (f *fake) Describe(_ context.Context, sql string) (*Desc, error) {
+	f.seen = append(f.seen, strings.Join(strings.Fields(sql), " "))
+	if f.describe != nil {
+		if d, err := f.describe(sql); d != nil || err != nil {
+			return d, err
+		}
+	}
+	d := &Desc{Columns: slices.Clone(f.columns)}
+	for i, p := range f.params {
+		if strings.Contains(sql, fmt.Sprintf("$%d", i+1)) {
+			d.Params = append(d.Params, p)
+		}
+	}
+	return d, nil
+}
+
+func (f *fake) Canonical(_ context.Context, sql string, _ []schema.Type) (string, error) {
+	if f.canonical != nil {
+		return f.canonical(sql)
+	}
+	return "", nil
+}
+
+func (f *fake) Tables(context.Context, string, []schema.Type) ([]string, error) {
+	return f.tables, f.noTables
+}
+
+func run(t *testing.T, f *fake, kind, sql string) (*Result, error) {
+	t.Helper()
+	lines := strings.Split(sql, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "@") {
+			lines[i] = "-- " + l
+		}
+	}
+	require := map[string]string{"docs": "org", "mine": "org"}
+	qs, err := query.Parse("q.sql", "\n-- name: Q :"+kind+"\n"+strings.Join(lines, "\n"), query.Options{Require: require})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Query(context.Background(), f, "q.sql", qs[0], Options{
+		Placeholder: "$", Require: require, Sampled: f.sampled,
+		IDs: schema.IDs{"docs.id": "DocID", "docs.org": "OrgID", "docs.owner": "UserID", "users.id": "UserID", "docs.up": "DocID"},
+	})
+}
+
+const one = "SELECT id FROM docs WHERE org = :org"
+
+var id = []schema.Column{column("docs", "id", number, true)}
+
+func TestRejected(t *testing.T) {
+	bad := errors.New("syntax error")
+	failOn := func(part string) func(string) (*Desc, error) {
+		return func(sql string) (*Desc, error) {
+			if strings.Contains(sql, part) {
+				return nil, bad
+			}
+			return nil, nil
+		}
+	}
+	differ := func(part string, d *Desc) func(string) (*Desc, error) {
+		return func(sql string) (*Desc, error) {
+			if strings.Contains(sql, part) {
+				return d, nil
+			}
+			return nil, nil
+		}
+	}
+	orgs := []schema.Type{number, number}
+	for _, c := range []struct {
+		name, kind, sql string
+		f               fake
+		want            string
+	}{
+		{"the query", "many", one, fake{params: orgs, columns: id, describe: failOn("SELECT")}, "q.sql:2: Q: the database rejects the query as written: syntax error"},
+		{"type of a value", "many", one, fake{params: []schema.Type{point}, columns: id}, ":org has type point"},
+		{"type of a column", "many", one, fake{params: orgs, columns: []schema.Column{column("", "p", point, false)}}, "column p has type point"},
+		{"no columns", "many", one, fake{params: orgs}, "use :exec if"},
+		{"columns", "exec", one, fake{params: orgs, columns: id}, "use :exec if"},
+		{"no canonical form", "many", one, fake{params: orgs, columns: id, canonical: func(string) (string, error) { return "", bad }}, "cannot show how it reads the query: syntax error"},
+		{"no canonical form when cut", "many", one + "\n@opt A\nAND id = 1", fake{params: orgs, columns: id, canonical: func(sql string) (string, error) {
+			if strings.Contains(sql, "(id = 1)") {
+				return "", bad
+			}
+			return "", nil
+		}}, "does not accept the fragments as sqlopt cuts them: syntax error"},
+		{"other reading", "many", one + "\n@opt A\nAND id = 1", fake{params: orgs, columns: id, canonical: func(sql string) (string, error) { return sql, nil }}, "in another way"},
+		{"no tables", "many", one, fake{params: orgs, columns: id, noTables: bad}, "cannot list the tables of the query: syntax error"},
+		{"hidden table", "many", "SELECT id FROM users", fake{columns: id, tables: []string{"zz", "users", "docs"}}, "docs is used in a way that sqlopt cannot check"},
+		{"view", "many", "SELECT id FROM recent", fake{columns: id, tables: []string{"recent"}}, "recent shows rows of docs"},
+		{"combination", "many", one + "\n@opt A\nAND id = 1\n@opt B\nAND id = 2", fake{params: orgs, columns: id, describe: func(sql string) (*Desc, error) {
+			if strings.Contains(sql, "id = 2") && !strings.Contains(sql, "id = 1") {
+				return nil, bad
+			}
+			return nil, nil
+		}}, "invalid with B: syntax error\n  SELECT id FROM docs"},
+		{"nothing selected", "many", one + "\n@opt A\nAND id = 1", fake{params: orgs, columns: id, describe: func(sql string) (*Desc, error) {
+			if !strings.Contains(sql, "id = 1") {
+				return nil, bad
+			}
+			return nil, nil
+		}}, "invalid with nothing selected: "},
+		{"sort key", "many", one + "\n@opt A\nAND id = 1\nORDER BY\n@sort B\nid,\n@sort C\norg", fake{params: orgs, columns: id, describe: failOn("org DESC")}, "invalid with sort by C: "},
+		{"sort keys together", "many", one + "\n@opt A\nAND id = 1\nORDER BY\n@sort B\nid,\n@sort C\norg", fake{params: orgs, columns: id, describe: failOn("= 1\nORDER BY id ASC, org ASC")}, "invalid with A, sort by B, sort by C: "},
+		{"type of a value changes", "many", one + "\n@opt A\nAND id = 1", fake{params: orgs, columns: id,
+			describe: func(sql string) (*Desc, error) {
+				if strings.Contains(sql, "id = 1") {
+					return nil, nil
+				}
+				return &Desc{Params: []schema.Type{small}, Columns: id}, nil
+			}}, ":org is bigint in the whole query but integer with nothing selected"},
+		{"columns change", "many", one + "\n@opt A\nAND id = 1\nORDER BY\n@sort B\nid", fake{params: orgs, columns: id, describe: differ("DESC", &Desc{Params: orgs[:1]})}, "the result columns change with sort by B"},
+		{"two keys in one", "many", one + "\nAND owner = :x\nAND id = :x", fake{params: orgs, columns: id}, "q.sql:5: Q: :x is used as UserID and as DocID"},
+	} {
+		if _, err := run(t, &c.f, c.kind, c.sql); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestResult(t *testing.T) {
+	f := &fake{params: []schema.Type{number, number, number, list, number, text},
+		columns: []schema.Column{column("docs", "id", number, true), column("docs", "note", text, false), column("", "n", number, false), column("users", "id", number, true)},
+		tables:  []string{"docs", "users", "people"}}
+	r, err := run(t, f, "many", `SELECT d.id, d.note, count(*) AS n, u.id FROM docs d LEFT JOIN users u ON u.id = d.owner
+WHERE d.org = :org AND d.owner = :a AND d.id = :b AND d.owner = ANY(:c) AND d.id + 1 = :d AND d.note = :e`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(r.Values); got != "[{{bigint int64  false} OrgID false} {{bigint int64  false} UserID false} {{bigint int64  false} DocID false} "+
+		"{{bigint[] int64  true} UserID false} {{bigint int64  false}  false} {{text string  false}  false}]" {
+		t.Error(got)
+	}
+	got := ""
+	for _, c := range r.Columns {
+		got += fmt.Sprintf("%s.%s %t, ", c.Table, c.Name, c.NotNull)
+	}
+	if got != "docs.id true, docs.note false, .n true, users.id false, " {
+		t.Error(got)
+	}
+	if r.Checked != 1 || !r.Complete || r.Name != "Q" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestListedView(t *testing.T) {
+	f := &fake{params: []schema.Type{number}, columns: id, tables: []string{"mine"}}
+	if _, err := run(t, f, "many", "SELECT id FROM mine WHERE org = :org"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestValues(t *testing.T) {
+	for _, c := range []struct {
+		sql, want string
+		types     []schema.Type
+	}{
+		{"INSERT INTO docs (id, org, note, up) VALUES (:a, :b, :c, :d)", "DocID OrgID ? DocID?", []schema.Type{number, number, text, number}},
+		{"INSERT INTO docs (note) VALUES (:a), (:a)", "?", []schema.Type{text}},
+		{"INSERT INTO docs (org, note) VALUES (:a, :a)", "OrgID", []schema.Type{number}},
+		{"INSERT INTO docs (note, org) VALUES (:a, :a)", "OrgID", []schema.Type{number}},
+		{"INSERT INTO zz (a) VALUES (:a)", "", []schema.Type{text}},
+		{"UPDATE docs SET note = 'x' WHERE org = :a AND size = :a", "OrgID", []schema.Type{number}},
+		{"INSERT INTO docs (note) VALUES (upper(:a))", "", []schema.Type{text}},
+		{"UPDATE docs SET up = :a WHERE org = :b AND up = :a", "DocID OrgID", []schema.Type{number, number}},
+		{"UPDATE docs SET up = :a WHERE org = :b", "DocID? OrgID", []schema.Type{number, number}},
+		{"UPDATE docs SET up = :a WHERE org = :b AND id = :c::int", "DocID? OrgID ", []schema.Type{number, number, small}},
+		{"UPDATE docs SET note = 'x' WHERE org = :b AND id = ANY(:c)", "OrgID ", []schema.Type{number, number}},
+		{"UPDATE docs SET note = 'x' WHERE org = :b AND id = :c", "OrgID ", []schema.Type{number, list}},
+	} {
+		r, err := run(t, &fake{params: c.types}, "exec", c.sql)
+		if err != nil {
+			t.Errorf("%s: %v", c.sql, err)
+			continue
+		}
+		var got []string
+		for _, v := range r.Values {
+			if v.Null {
+				v.ID += "?"
+			}
+			got = append(got, v.ID)
+		}
+		if g := strings.Join(got, " "); g != c.want {
+			t.Errorf("%s\ngot  %q\nwant %q", c.sql, g, c.want)
+		}
+	}
+}
+
+func TestEveryCombination(t *testing.T) {
+	f := &fake{params: []schema.Type{number}, columns: id}
+	r, err := run(t, f, "many", `SELECT id FROM docs
+@opt J
+JOIN users u ON TRUE
+WHERE docs.org = :org
+@opt A
+AND u.a
+@opt B
+AND 1
+ORDER BY
+@sort X
+x,
+@sort Y
+u.y,
+@sort Z
+z DESC, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const j, w = " JOIN users u ON TRUE", " WHERE docs.org = $1"
+	want := []string{
+		"SELECT id FROM docs JOIN users u ON TRUE WHERE docs.org = $1 AND u.a AND 1 ORDER BY x, u.y, z DESC, id",
+	}
+	for _, s := range []struct{ frags, order string }{{w, "x ASC, z DESC, "}, {j + w, "x ASC, u.y ASC, z DESC, "}, {j + w + " AND u.a", "x ASC, u.y ASC, z DESC, "},
+		{w + " AND 1", "x ASC, z DESC, "}, {j + w + " AND 1", "x ASC, u.y ASC, z DESC, "}, {j + w + " AND u.a AND 1", "x ASC, u.y ASC, z DESC, "}} {
+		want = append(want, "SELECT id FROM docs"+s.frags+" ORDER BY id", "SELECT id FROM docs"+s.frags+" ORDER BY "+s.order+"id")
+	}
+	want = append(want, "SELECT id FROM docs"+w+" ORDER BY x ASC, id", "SELECT id FROM docs"+w+" ORDER BY x DESC, id",
+		"SELECT id FROM docs"+j+w+" ORDER BY u.y ASC, id", "SELECT id FROM docs"+j+w+" ORDER BY u.y DESC, id",
+		"SELECT id FROM docs"+w+" ORDER BY z DESC, id", "SELECT id FROM docs"+w+" ORDER BY z DESC, id")
+	for i, s := range f.seen {
+		f.seen[i] = strings.ReplaceAll(strings.ReplaceAll(s, " ,", ","), " )", ")")
+	}
+	slices.Sort(want)
+	slices.Sort(f.seen)
+	if !slices.Equal(f.seen, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(f.seen, "\n"), strings.Join(want, "\n"))
+	}
+	if r.Checked != len(want)-1 {
+		t.Error(r.Checked)
+	}
+}
+
+func TestNothingToSet(t *testing.T) {
+	f := &fake{params: []schema.Type{number}}
+	r, err := run(t, f, "exec", "UPDATE docs SET\n@opt A\nnote = 'x'\nWHERE org = :org")
+	if err != nil || r.Checked != 2 || len(f.seen) != 2 {
+		t.Error(err, r, f.seen)
+	}
+}
+
+func TestTooMany(t *testing.T) {
+	for _, c := range []struct {
+		n       int
+		sampled []string
+		checked int
+	}{{12, nil, 4096}, {12, []string{"Q"}, 4096}, {13, nil, 0}, {13, []string{"Other"}, 0}, {13, []string{"Other", "Q"}, 1 + 1 + 13 + 13 + 13*12/2}} {
+		sql := one
+		for i := range c.n {
+			sql += fmt.Sprintf("\n@opt A%d\nAND id = %d", i, i)
+		}
+		r, err := run(t, &fake{params: []schema.Type{number}, columns: id, sampled: c.sampled}, "many", sql)
+		switch {
+		case c.checked == 0:
+			if err == nil || !strings.Contains(err.Error(), "more than 4096 combinations") {
+				t.Error(err)
+			}
+		case err != nil:
+			t.Error(err)
+		case r.Checked != c.checked || r.Complete != (c.n == 12):
+			t.Errorf("%d: %d checked, complete: %t", c.n, r.Checked, r.Complete)
+		}
+	}
+}
+
+func TestPairs(t *testing.T) {
+	// 1, 3 and 6 stand alone, 2 needs 4, 4 needs 1, 5 is a sort key.
+	q := &rt.Query{Frags: []rt.Frag{{}, {}, {Parent: 4}, {}, {Parent: 1}, {Sort: true}, {}}}
+	var got []string
+	for _, on := range pairs(q) {
+		s := ""
+		for i, b := range on {
+			if b {
+				s += fmt.Sprint(i)
+			}
+		}
+		got = append(got, s)
+	}
+	slices.Sort(got)
+	if g := strings.Join(got, ","); g != ",1,1234,12346,124,1246,13,134,1346,136,14,146,16,3,36,6" {
+		t.Error(g)
+	}
+	sets, complete := every(q, 100)
+	if len(sets) != 16 || !complete {
+		t.Error(len(sets), complete)
+	}
+	if _, complete := every(q, 15); complete {
+		t.Error("16 selections are more than 15")
+	}
+	if _, complete := every(q, 16); !complete {
+		t.Error("16 selections are not more than 16")
+	}
+}

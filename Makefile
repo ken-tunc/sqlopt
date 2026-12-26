@@ -21,11 +21,32 @@ model: prove
 
 # Break the code in one place at a time; the tests must notice every change.
 mutate:
-	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query
+	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query ./internal/schema ./internal/check ./internal/gen ./internal/cli
 
 # Look for input that crashes the reader or breaks a rule after rendering.
 FUZZTIME ?= 60s
 fuzz:
 	go test -run '^$$' -fuzz FuzzParse -fuzztime $(FUZZTIME) ./internal/query
 
-.PHONY: test prove model mutate fuzz
+# The targets below need SQLOPT_DSN, a PostgreSQL server where databases can be
+# created, such as postgres://user:password@localhost/postgres.
+PG = cd postgres && go run ./cmd/sqlopt-postgres
+
+need-dsn:
+	@test -n "$$SQLOPT_DSN" || { echo "SQLOPT_DSN is not set"; exit 1; }
+
+# Write the generated code of the example and of the round-trip test again.
+generate: need-dsn
+	$(PG) gen internal/roundtrip/sqlopt.json
+	$(PG) gen ../examples/postgres/sqlopt.json
+
+postgres: need-dsn
+	cd postgres && go vet ./... && go test ./...
+	$(PG) check internal/roundtrip/sqlopt.json
+	$(PG) check ../examples/postgres/sqlopt.json
+	cd examples/postgres && go vet ./... && go test ./...
+
+mutate-postgres: need-dsn
+	cd postgres && go run github.com/ken-tunc/sqlopt/internal/mutate .
+
+.PHONY: test prove model mutate fuzz need-dsn generate postgres mutate-postgres

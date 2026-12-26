@@ -2,9 +2,8 @@
 
 Plain SQL files, optional parts, typed Go code.
 
-> **Status: early development.** This repository currently holds the
-> specification, its proofs, the SQL reader with its safety checks, and the query
-> renderer. Database support and code generation come next.
+> **Status: early development.** PostgreSQL works. There is no release yet, and
+> names may still change. SQLite comes next.
 
 You write SQL that runs as it is. A comment marks what is optional:
 
@@ -37,6 +36,47 @@ if folderID != nil {
 docs, err := q.All(ctx)
 ```
 
+`orgID` is an `OrgID` and `folderID` a `FolderID`: types that sqlopt generates, so
+that swapped arguments do not compile.
+
+[examples/postgres](examples/postgres) is a complete project.
+
+## Usage
+
+`sqlopt.json` says where things are:
+
+```json
+{
+  "schema": "db/schema.sql",
+  "queries": "db/queries",
+  "out": "db/gen",
+  "package": "gen",
+  "import": "example.com/app/db/gen",
+  "require": {"documents": "org_id"},
+  "types": {"documents.org_id": "OrgID"}
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `require` | table and column: every query that uses the table must compare the column with a value |
+| `types` | Go types for keys that have no foreign key |
+| `sampled` | queries with too many combinations to check them all |
+| `allow_dirs`, `allow_imports` | exceptions from the import check |
+
+```sh
+export SQLOPT_DSN=postgres://user:password@localhost/postgres
+sqlopt-postgres gen    # check the queries and write the Go code
+sqlopt-postgres check  # for CI: is the code up to date, does Go code bypass it?
+```
+
+`SQLOPT_DSN` names a server where sqlopt may create a scratch database, which it
+removes afterwards. Until the first release, build the command from a clone:
+`cd postgres && go build ./cmd/sqlopt-postgres`.
+
+Protect `sqlopt.json` and the CI configuration with a required review. They are
+what an author, human or AI, would have to change to get around the checks.
+
 ## Goals
 
 - **Safe by default, whoever writes the code.** Go code can select fragments and
@@ -47,13 +87,12 @@ docs, err := q.All(ctx)
 - **Few dependencies.** The core and the generated code use the standard library;
   each database adds its driver and nothing else.
 
-PostgreSQL is the first target, SQLite the second.
-
 ## How correctness is kept
 
 [SPEC.md](SPEC.md) lists the rules and the properties they give. The selection
 rules are modelled and proved in Lean ([proofs/](proofs)), and the Go renderer is
-compared with that model on random queries. Mutation tests check the tests.
+compared with that model on random queries. Random queries also run on a real
+PostgreSQL, and mutation tests check the tests.
 
 ```sh
 make test    # Go tests
@@ -61,6 +100,11 @@ make prove   # check the proofs (needs Lean, see proofs/lean-toolchain)
 make model   # compare reading and rendering with the model
 make mutate  # break the code everywhere; the tests must notice (1 to 2 minutes)
 make fuzz    # feed the reader arbitrary text
+
+# With SQLOPT_DSN set:
+make postgres         # everything that needs a database, and the example
+make mutate-postgres
+make generate         # after changing the generator
 ```
 
 Lean is a development tool only. Users of sqlopt never need it.

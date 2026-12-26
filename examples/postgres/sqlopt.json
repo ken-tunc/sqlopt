@@ -1,0 +1,13 @@
+{
+  "schema": "db/schema.sql",
+  "queries": "db/queries",
+  "out": "db/gen",
+  "package": "gen",
+  "import": "github.com/ken-tunc/sqlopt/examples/postgres/db/gen",
+  "require": {"documents": "org_id"},
+  "types": {
+    "documents.org_id": "OrgID",
+    "favorites.folder_id": "FolderID"
+  },
+  "allow_dirs": ["internal/testdb"]
+}

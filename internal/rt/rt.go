@@ -104,7 +104,7 @@ func (s *State) Select(frag int) {
 }
 
 // OrderBy appends sort keys, first key first.
-func (s *State) OrderBy(orders []Order) {
+func (s *State) OrderBy(orders ...Order) {
 	if s == nil {
 		panic("sqlopt: query handle was not created by its constructor")
 	}
@@ -142,6 +142,17 @@ func (s *State) SQL() (string, []any, error) {
 	}
 	return text, args, nil
 }
+
+// Bytes makes an empty value of nil, which drivers send as NULL.
+func Bytes(v []byte) []byte {
+	if v == nil {
+		return []byte{}
+	}
+	return v
+}
+
+// ErrNothingToSet is returned for an UPDATE without any SET item.
+var ErrNothingToSet = errors.New("select at least one value to set")
 
 // Pick is a sort key with its direction.
 type Pick struct {
@@ -241,7 +252,7 @@ func (r *renderer) list(n *Node) {
 	}
 	if count == 0 {
 		if n.Needed {
-			r.err = fmt.Errorf("%s: select at least one value to set", r.q.Name)
+			r.err = fmt.Errorf("%s: %w", r.q.Name, ErrNothingToSet)
 		}
 		r.b.WriteString(n.Empty)
 	}
@@ -325,4 +336,30 @@ func Exec(ctx context.Context, s *State) (int64, error) {
 		return 0, fmt.Errorf("%s: %w", s.q.Name, err)
 	}
 	return res.RowsAffected()
+}
+
+// Check prepares every query with all of its fragments. It fails if the
+// schema of the database is not the one the code was generated for.
+func Check(ctx context.Context, db *sql.DB, qs []*Query) error {
+	var errs []error
+	for _, q := range qs {
+		on, order := make([]bool, len(q.Frags)), []Pick{}
+		for i, f := range q.Frags {
+			on[i] = true
+			if f.Sort {
+				order = append(order, Pick{Frag: i})
+			}
+		}
+		text, _, err := Render(q, on, order)
+		if err == nil {
+			var st *sql.Stmt
+			if st, err = db.PrepareContext(ctx, text); err == nil {
+				err = st.Close()
+			}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", q.Name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
