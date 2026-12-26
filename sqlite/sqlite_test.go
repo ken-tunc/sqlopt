@@ -256,6 +256,7 @@ func TestTables(t *testing.T) {
 		"WITH c AS (SELECT count(*) AS n FROM a) SELECT n FROM c":    "[a]",
 		"WITH c AS (SELECT count(*) AS n FROM v) SELECT n FROM c":    "[v]",
 		"WITH c AS MATERIALIZED (SELECT id FROM w) SELECT id FROM c": "[w]",
+		"WITH v AS MATERIALIZED (SELECT id FROM a) SELECT id FROM v": "[a v]", // called like a view
 	} {
 		got, err := s.Tables(ctx, sql, nil)
 		if err != nil || fmt.Sprint(got) != want {
@@ -384,6 +385,36 @@ CREATE TRIGGER clean AFTER INSERT ON users BEGIN DELETE FROM log WHERE id IN (WI
 		if _, err := read(s, sql, map[string]string{"docs": "org", "recent": "org"}); err != nil {
 			t.Errorf("%s: %v", sql, err)
 		}
+	}
+}
+
+// TestHiddenNames checks that the names of triggers and of CTEs in views can be words of the query.
+func TestHiddenNames(t *testing.T) {
+	s := open(t, `CREATE TABLE docs (id INTEGER PRIMARY KEY, org int, parent int); CREATE TABLE users (id INTEGER PRIMARY KEY, touched int);
+CREATE VIEW recent AS WITH c AS (SELECT id, org FROM docs) SELECT id, org FROM c;
+CREATE TRIGGER touched AFTER INSERT ON users BEGIN UPDATE docs SET parent = 1 WHERE id = new.id; END;`)
+	for _, sql := range []string{
+		"INSERT INTO users (id, touched) VALUES (:id, 1) RETURNING id",
+		"SELECT c.id FROM recent c WHERE c.org = :org",
+	} {
+		if _, err := read(s, sql, map[string]string{"docs": "org", "recent": "org"}); err != nil {
+			t.Errorf("%s: %v", sql, err)
+		}
+	}
+	for sql, want := range map[string]bool{
+		"with c as (select 1) select 1":                       true,
+		"WITH a AS (SELECT 1), C(x, y)AS MATERIALIZED(SELECT": true,
+		"WITH \"c\"AS NOT MATERIALIZED (SELECT 1)":            true,
+		"WITH [c] (x) AS (SELECT 1)":                          true,
+		"WITH `c` AS (SELECT 1)":                              true,
+		"WITH cc AS (SELECT 1) SELECT c, 1 AS c FROM t AS c":  false,
+	} {
+		if got := definesCTE(sql, "c"); got != want {
+			t.Errorf("%s: got %v", sql, got)
+		}
+	}
+	if !definesCTE(`WITH "a""b" AS (SELECT 1)`, `a"b`) {
+		t.Error("a quote in a name")
 	}
 }
 

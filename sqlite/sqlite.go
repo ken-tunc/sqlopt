@@ -162,7 +162,7 @@ func (s *session) Tables(_ context.Context, sql string, _ []schema.Type) ([]stri
 	out := slices.DeleteFunc(views, func(v string) bool { return slices.Contains(behind, v) })
 	for _, a := range used {
 		// What a CTE uses is part of the statement, unless the CTE is in a view or trigger.
-		direct := a.view == "" || !s.views[a.view] && mentions(sql, a.view)
+		direct := a.view == "" || definesCTE(sql, a.view)
 		// Counting the rows of a view looks like a use of the table behind it.
 		if direct && !(a.read && a.column == "" && slices.Contains(behind, a.table)) {
 			out = append(out, a.table)
@@ -172,11 +172,18 @@ func (s *session) Tables(_ context.Context, sql string, _ []schema.Type) ([]stri
 	return slices.Compact(out), st.Close()
 }
 
-// mentions reports whether name, which is in small letters, stands in sql as a word.
-func mentions(sql, name string) bool {
-	unquote := strings.NewReplacer(`""`, `"`, "``", "`")
-	word := regexp.MustCompile(`(^|[^\pL\pN_$])` + regexp.QuoteMeta(unquote.Replace(name)) + `($|[^\pL\pN_$])`)
-	return word.MatchString(unquote.Replace(strings.ToLower(sql)))
+// definesCTE reports whether sql has a CTE called name, which is in small letters:
+// name AS (...) or name (columns) AS (...). Another use of the word, such as
+// a column that is called like a trigger, does not count.
+func definesCTE(sql, name string) bool {
+	const columns = `\(.*?\)\s*`
+	quoted := func(open, end string) string {
+		return regexp.QuoteMeta(open + strings.ReplaceAll(name, end, end+end) + end)
+	}
+	def := regexp.MustCompile(`(?s)(?:(?:^|[^\pL\pN_$])` + regexp.QuoteMeta(name) + `(?:\s+|\s*` + columns + `)` +
+		`|(?:` + quoted(`"`, `"`) + "|" + quoted("`", "`") + `|` + regexp.QuoteMeta("["+name+"]") + `)\s*(?:` + columns + `)?)` +
+		`as\s*(?:not\s+)?(?:materialized\s*)?\(`)
+	return def.MatchString(strings.ToLower(sql))
 }
 
 // ---- schema ----

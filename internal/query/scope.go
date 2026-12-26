@@ -209,11 +209,24 @@ func (c *compiler) distinctFrom(i int) bool {
 func (c *compiler) clauses(lo, hi int) []clause {
 	out := []clause{{lo: lo, body: lo, hi: hi}}
 	stmt, del := c.punct(lo, "("), false // (SELECT ...) FOR UPDATE
+	var on bool                          // in the ON of a join
 	start := func(i, n int) {
+		on = false
 		out[len(out)-1].hi = i
 		out = append(out, clause{kw: c.toks[i].id, lo: i, body: i + n, hi: hi})
 	}
+	// column reports whether the keyword at i is a name. A FROM has columns only
+	// in its ONs: FROM match LIMIT 1, but FROM t JOIN u ON offset, v.
+	column := func(i int) bool {
+		if out[len(out)-1].kw == "from" && !on && !c.punct(i-1, ",") {
+			return false
+		}
+		return c.startsOperand(i)
+	}
 	for i := range c.top(lo, hi) {
+		if c.keyword(i) == "join" || c.punct(i, ",") {
+			on = false
+		}
 		switch kw := c.keyword(i); {
 		case kw == "with":
 			if i == lo || out[len(out)-1].kw == "insert" { // INSERT INTO t WITH ... SELECT
@@ -243,7 +256,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 			default:
 				start(i, 1)
 			}
-		case tails[kw] && out[len(out)-1].kw != "from" && c.startsOperand(i): // a column; FROM match LIMIT 1 has none
+		case tails[kw] && column(i):
 		case kw == "where" || kw == "having" || tails[kw] || setOps[kw]:
 			start(i, 1)
 		case kw == "group" || kw == "order":
@@ -251,6 +264,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 				start(i, 2)
 			}
 		case kw == "on":
+			on = true
 			if c.word(i+1, "conflict") {
 				next, target := i+2, c.punct(i+2, "(")
 				if target {
@@ -435,7 +449,7 @@ func (c *compiler) relations(lo, hi int, a *arm) error {
 		if err != nil {
 			return err
 		}
-		if on.lo < on.hi { // else USING, CROSS JOIN, NATURAL JOIN
+		if on.hi > 0 { // else USING, CROSS JOIN, NATURAL JOIN; an empty ON was misread, and grouped shows it
 			a.conds = append(a.conds, on)
 		}
 		a.refs[before].on, a.refs[before].outer = on, right
