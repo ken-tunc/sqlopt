@@ -40,6 +40,7 @@ func opener(t *testing.T) func(ddl string) property.DB {
 func TestConditions(t *testing.T)  { property.Conditions(t, opener(t)) }
 func TestStatements(t *testing.T)  { property.Statements(t, opener(t)) }
 func TestPermissions(t *testing.T) { property.Permissions(t, opener(t)) }
+func TestWhole(t *testing.T)       { property.Whole(t, opener(t)) }
 
 func open(t *testing.T, ddl string) *session {
 	t.Helper()

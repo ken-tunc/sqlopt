@@ -96,14 +96,15 @@ what an author, human or AI, would have to change to get around the checks.
 ## How correctness is kept
 
 [SPEC.md](SPEC.md) lists the rules and the properties they give. The selection
-rules are modelled and proved in Lean ([proofs/](proofs)), and the Go renderer is
-compared with that model on random queries. Random queries also run on real
-databases, and mutation tests check the tests.
+rules are modelled and proved in Lean ([proofs/](proofs)): for whole queries with joins and
+subqueries, rows of other tenants have no influence on the result, and forgetting a
+permission adds no row. The Go code is compared with that model on random queries.
+Random queries also run on real databases, and mutation tests check the tests.
 
 ```sh
 make test    # Go tests
 make prove   # check the proofs (needs Lean, see proofs/lean-toolchain)
-make model   # compare reading and rendering with the model
+make model   # compare the Go code with the model
 make mutate  # break the code everywhere; the tests must notice (1 to 2 minutes)
 make fuzz    # feed the reader arbitrary text
 

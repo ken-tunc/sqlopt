@@ -64,6 +64,7 @@ func opener(t *testing.T) func(ddl string) property.DB {
 func TestConditions(t *testing.T)  { property.Conditions(t, opener(t)) }
 func TestStatements(t *testing.T)  { property.Statements(t, opener(t)) }
 func TestPermissions(t *testing.T) { property.Permissions(t, opener(t)) }
+func TestWhole(t *testing.T)       { property.Whole(t, opener(t)) }
 
 func TestCatalog(t *testing.T) {
 	s := open(t, `
@@ -88,6 +89,11 @@ CREATE TRIGGER small AFTER INSERT ON small BEGIN SELECT 1; END;
 CREATE TABLE "Über" (id INTEGER PRIMARY KEY);
 CREATE VIEW "Ähnlich" AS SELECT id FROM "Über";
 `)
+	for name, want := range map[string]bool{"count": true, "total": true, "row_number": true, "lower": false} {
+		if s.cat.Aggregates[name] != want {
+			t.Errorf("%s: not %v", name, want)
+		}
+	}
 	var b strings.Builder
 	for _, table := range s.cat.Tables {
 		fmt.Fprintf(&b, "%s key %v reads %v refs %v\n", table.Name, table.PrimaryKey, table.Reads, table.ForeignKeys)

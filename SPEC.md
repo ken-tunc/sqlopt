@@ -42,7 +42,7 @@ and asks the database, as described under "What the database confirms".
 |---|---|
 | G1. A comment starting with `@` that is not a valid marker | a typo makes an optional condition permanent |
 | G2. AND and OR mixed at the level of a marker | the cut would not follow SQL precedence |
-| G3. `@opt` inside `NOT`, `NOT IN`, `NOT EXISTS`, `EXCEPT` or an expression, in a CTE used in one of these, or on an OR condition that decides which rows an outer join finds | leaving a condition out can widen the result |
+| G3. `@opt` inside `NOT`, `NOT IN`, `NOT EXISTS`, `EXCEPT` or an expression, in a CTE used in one of these, or on an OR condition that decides which rows an outer join finds or what a subquery counts | leaving a condition out can widen the result |
 | G4. `@opt` inside an OR, on a condition of an AND or on a JOIN of a subquery | forgetting it widens a permission |
 | G5. One name on both an OR condition and anything else | forgetting it can widen the result |
 | G6. A part that is always present uses an optional alias | the query breaks when the JOIN is left out |
@@ -74,6 +74,27 @@ Details that are easy to miss:
   after `EXCEPT`.
 - G3 looks at the ON of every outer join and at what stands on its side that can
   be NULL, subqueries and common table expressions included.
+- G3 also covers `JOIN (SELECT count(*) AS n FROM docs d WHERE (...)) x ON x.n = 0`.
+  Without a selected condition in the group, `n` is 0 and rows appear. So a marker on an
+  OR condition must not be below an aggregate or window function, or in a select list,
+  unless that belongs to the query itself, where it cannot decide which rows appear. The
+  database names its aggregate and window functions, your own included.
+  `internal/check` runs this part.
+  - `count(*)`, `row_number()` and the like are fine in the select list of the query itself
+    and of a subquery in that select list, but not together with a HAVING that uses one.
+  - No other part of the query may read such a value again: not the WHERE of a DO UPDATE
+    through `excluded`, and in SQLite, where these know the names of the select list, not
+    WHERE, ON, HAVING or the arguments of a function in FROM.
+  - Such a value cannot decide which row a write conflicts with: not in a column of
+    `ON CONFLICT (...)`, and not with `ON CONFLICT` without columns, `OR IGNORE` or
+    `OR REPLACE`, where any key can be the one.
+  - A SELECT with such a subquery in its select list cannot have a GROUP BY, which could
+    refer to the value by its name or position. Group in a derived table instead.
+  - For "the latest visible document of each folder", use `DISTINCT ON` or a subquery
+    with `LIMIT 1` instead of `row_number()` in a derived table.
+- G3 rejects markers in a subquery that is an argument of a function in FROM, in the ON
+  of a join in parentheses, and in LIMIT, where NULL means no limit. A common table
+  expression with markers cannot be used there either.
 - G4 covers JOINs too, and subqueries anywhere below the OR.
 - G5 counts every place where the name is used.
 - G7 accepts `column = :param`, or `column = column` of another listed table that
@@ -186,23 +207,47 @@ detected.
 
 ## Properties
 
-`Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean). The model covers
-SQL's three-valued logic, so conditions may be NULL.
+`Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean), about one condition, and
+`Whole.x` is one in [proofs/Query.lean](proofs/Query.lean), about a whole query. The
+model covers SQL's three-valued logic, so conditions may be NULL. That of whole queries
+has every kind of join, subqueries anywhere, common table expressions, `UNION`,
+`INTERSECT` and `EXCEPT`, and any function of the rows for aggregates and the like.
 
 | Property | Shown by |
 |---|---|
 | P1. A required condition holds for every returned row, whatever is selected | `Spec.required_holds` |
 | P2. If no condition of a permission group is selected, no row is returned | `Spec.no_permission_no_row` |
 | P3. Forgetting a permission never returns more rows (needs G4 and G5) | `Spec.forget_permission`, `Spec.forget_name` |
+| The same for the rows of a whole query (needs G3 too) | `Whole.Query.forget`; `Whole.forget_kept` if the query itself has aggregates |
 | P4. The n-th placeholder receives the n-th value written in the SQL | `Spec.placeholders_ok` |
 | P5. The rendered text, read with SQL precedence, means what the template means | `Spec.text_means_template`; the database confirms every cut |
 | P6. No selection that compiles leaves an alias undefined | `Spec.aliases_defined`; every combination is prepared and planned |
 | P7. Chosen sort keys keep their order; with a unique key at the end, the order is total | `Spec.picks_in_order`, `Spec.order_total` |
 | P8. Code outside the generated package cannot run hand-written SQL | Go types, `internal`, import check |
+| P9. The rows of other tenants in the listed tables have no influence on the result (needs G7) | `Whole.Query.same_result`, `Whole.Query.isolated` |
 
-The theorems are about the model. `make model` ties the Go renderer to it: both
-render the same random templates and must agree on the text, the sort keys and
-the order of the values.
+The theorems are about the model. `make model` ties the Go code to it:
+
+- Both render the same random templates and must agree on the text, the sort keys and
+  the order of the values.
+- Both judge the same random queries. They must agree on G7. What Go accepts under G3
+  to G5 must satisfy the condition of `Whole.Query.forget`; Go may reject more.
+
+What to know about the theorems on whole queries:
+
+- P9 is about one tenant. If a query compares listed tables with two different values,
+  such as `:org` and `:other`, it shows rows of both.
+- P9 is about SELECT. For the rows that an `ON CONFLICT` changes, there is a rule but no proof.
+- P3 leaves LIMIT and DISTINCT ON aside: with fewer rows to choose from, they can pick
+  another one. It is still a row that the query without LIMIT shows.
+  In SQLite, the same goes for a column that is neither in GROUP BY nor in an aggregate:
+  `SELECT d.folder, d.id FROM docs d WHERE (...) GROUP BY d.folder` picks one `id` of each
+  group. If such a column decides about rows, group by it too.
+- If the query itself has aggregates, or subqueries in its select list, P3 is about the rows
+  that go into them. The numbers change, and so does the number of rows if a function makes
+  rows of them, as in `SELECT generate_series(count(*), 5)`.
+- The model reads joins from left to right, and a common table expression as the subquery
+  that it names. It has no joins in parentheses, no recursion and no HAVING of its own.
 
 ## How the rules are tested
 
@@ -214,6 +259,8 @@ the order of the values.
   file without the unselected parts, and must pass G7 and G8 again.
 - Random conditions run on every database for random selections and sort keys. Rows
   and their order must be what a plain Go evaluation gives.
+- Random whole queries run on two databases that differ only in rows of other tenants.
+  The results must be equal, and forgetting a permission must not add a row.
 - Random permission groups run on every database: rows of other tenants never appear,
   no permission gives no row, and forgetting one never adds a row (P1 to P3).
 - Random joins, subqueries and aggregates run on every database: a result column that is not a
@@ -233,12 +280,10 @@ the order of the values.
 - That the SQL says what you meant.
 - That a forgotten filter outside a permission group keeps the result small.
   Only required conditions are always there.
-- Conditions hidden in database functions and triggers, or missing in a view that is listed
+- Conditions and aggregates hidden in database functions and triggers, or missing in a view that is listed
   under `require`.
-- That less data in a subquery means fewer rows, if the query looks for what is
-  missing. With a permission group inside `JOIN (SELECT count(*) AS n ...) x ON
-  x.n = 0`, forgetting the permission returns more rows. Conditions and outer joins
-  are checked for this (G3); a value computed in a select list is not.
+- That a value in the result is the same without a permission. `SELECT (SELECT count(*)
+  FROM docs d WHERE (...))` counts fewer documents then.
 - That the production database has the schema of the file. `db.Check` prepares
   every query and finds missing tables and columns; it does not see that a column
   has become nullable.

@@ -29,14 +29,17 @@ type compiler struct {
 	arms  []*arm
 	ctes  []*cte
 	read  map[int]bool // tokens where the name of a table was read
-	outer []span       // outer joins: their ON and the side that can be NULL
-	frags []fragInfo
-	owner []int    // innermost name around every token, 0 for none
-	names []string // parameters
-	index map[string]int
-	body  []rt.Node
-	sorts bool
-	bare  bool // LexOptions.BareColumns
+	// derived holds the parentheses around the subqueries of FROM clauses.
+	derived map[int]bool
+	ors     []int  // where a marker on an OR condition, or a CTE with one, is used
+	outer   []span // outer joins: their ON and the side that can be NULL
+	frags   []fragInfo
+	owner   []int    // innermost name around every token, 0 for none
+	names   []string // parameters
+	index   map[string]int
+	body    []rt.Node
+	sorts   bool
+	bare    bool // LexOptions.BareColumns
 }
 
 // ctx is what the enclosing SQL means for a marker.
@@ -66,7 +69,7 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	if n := len(raw.toks); n > 0 && raw.toks[n-1].punct(";") && raw.toks[n-1].mark == nil {
 		raw.toks = raw.toks[:n-1]
 	}
-	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}}
+	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}, derived: map[int]bool{}}
 	if len(c.toks) == 0 {
 		return nil, c.fail(0, "empty query")
 	}
@@ -221,6 +224,10 @@ func (c *compiler) statement(lo, hi int, x ctx) ([]rt.Node, error) {
 			err = c.flat(b, cl.lo, cl.hi, x, true)
 		case cl.kw == "on":
 			return nil, c.fail(cl.lo, "markers inside ON CONFLICT are not supported")
+		case cl.kw == "limit" || cl.kw == "offset" || cl.kw == "fetch":
+			return nil, c.fail(cl.lo, "markers inside %s are not supported: LIMIT NULL is no limit", strings.ToUpper(cl.kw))
+		case cl.kw == "using":
+			err = c.tables(b, cl.lo, cl.hi, x)
 		case cl.kw == "from":
 			err = c.from(b, cl, x)
 		case cl.kw == "where" || cl.kw == "having":
@@ -257,6 +264,9 @@ func (c *compiler) fragment(tok, lo, hi int, p place, x ctx) (int, error) {
 	if p == onOr && c.inOuter(tok) {
 		return 0, c.fail(tok, "@opt %s marks an OR condition in an outer join: without it a row is not found, and a query that looks for missing rows would show more", m.name)
 	}
+	if p == onOr {
+		c.ors = append(c.ors, tok)
+	}
 	id := 0
 	for i := 1; i < len(c.frags); i++ {
 		if c.frags[i].name == m.name {
@@ -288,7 +298,7 @@ func (c *compiler) fragment(tok, lo, hi int, p place, x ctx) (int, error) {
 
 func (c *compiler) from(b *builder, cl clause, x ctx) error {
 	starts := append(c.joinStarts(cl.body, cl.hi), cl.hi)
-	if err := c.flat(b, cl.lo, starts[0], x, true); err != nil {
+	if err := c.tables(b, cl.lo, starts[0], x); err != nil {
 		return err
 	}
 	for k := 0; k+1 < len(starts); k++ {
@@ -341,11 +351,27 @@ func (c *compiler) from(b *builder, cl clause, x ctx) error {
 func (c *compiler) join(b *builder, lo, hi int, x ctx) error {
 	for i := range c.top(lo, hi) {
 		if c.keyword(i) == "on" {
-			if err := c.flat(b, lo, i, x, true); err != nil {
+			if err := c.tables(b, lo, i, x); err != nil {
 				return err
 			}
 			return c.condition(b, i, hi, x)
 		}
+	}
+	return c.tables(b, lo, hi, x)
+}
+
+// tables copies relations. Markers may appear only in subqueries that are
+// relations themselves, not in the arguments of a function or in the ON of a
+// join in parentheses, which nobody looks at.
+func (c *compiler) tables(b *builder, lo, hi int, x ctx) error {
+	for i := lo; i < hi; i++ {
+		if !c.isStatement(i) {
+			continue
+		}
+		if !c.derived[i] && c.marked(i, c.match[i]) {
+			return c.fail(i, "markers are not allowed in this subquery: it is no relation of FROM; write the JOIN without parentheses, or put the subquery into WHERE")
+		}
+		i = c.match[i]
 	}
 	return c.flat(b, lo, hi, x, true)
 }

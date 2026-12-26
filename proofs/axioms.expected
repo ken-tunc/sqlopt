@@ -8,3 +8,8 @@
 'Spec.picks_in_order' does not depend on any axioms
 'Spec.order_total' depends on axioms: [propext, Classical.choice]
 'Spec.placeholders_ok' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Whole.Query.same_result' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Whole.Query.isolated' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Whole.Query.forget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Whole.forget_kept' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Whole.fewer_without' depends on axioms: [propext, Classical.choice, Quot.sound]

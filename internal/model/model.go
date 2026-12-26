@@ -13,7 +13,8 @@ import (
 	"testing"
 )
 
-// Compare runs gen until n cases (or SQLOPT_CASES) have been compared. gen
+// Compare runs gen until n cases have been compared, or that share of
+// SQLOPT_CASES if it is set, where 100000 stands for all of them. gen
 // returns the input for the model and what Go made of the same case; ok is
 // false for a case that cannot be compared.
 func Compare(t *testing.T, n int, gen func(*rand.Rand) (line, got string, ok bool)) {
@@ -22,9 +23,9 @@ func Compare(t *testing.T, n int, gen func(*rand.Rand) (line, got string, ok boo
 		t.Skip("SQLOPT_ORACLE is not set; see make model")
 	}
 	if s := os.Getenv("SQLOPT_CASES"); s != "" {
-		var err error
-		if n, err = strconv.Atoi(s); err != nil || n < 4 {
-			t.Fatalf("SQLOPT_CASES must be a number of at least 4, got %q", s)
+		all, err := strconv.Atoi(s)
+		if n = int(float64(all) * float64(n) / 100000); err != nil || n < 4 {
+			t.Fatalf("SQLOPT_CASES must be a larger number, got %q", s)
 		}
 	}
 	for shard := 0; shard < 4; shard++ {
