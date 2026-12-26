@@ -16,6 +16,7 @@ import (
 //
 // It also shows that the databases accept the SQL which the model stands for.
 func Whole(t *testing.T, open func(ddl string) DB) {
+	parallel(t)
 	r := rand.New(rand.NewSource(4))
 	worlds, n := 4, 1000
 	if testing.Short() {

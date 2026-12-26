@@ -302,6 +302,10 @@ func TestRejects(t *testing.T) {
 		{"G8 in a CTE", "WITH w AS (DELETE FROM t RETURNING *) SELECT 1 FROM w", "UPDATE and DELETE"},
 		// names
 		{"reserved name", sql(docs, "@opt All", "AND d.x = 1"), "reserved"},
+		{"reserved name of a SET item", sql("UPDATE docs d SET x = 1,", "@opt All", "y = 2 WHERE d.org_id = :org"), "reserved"},
+		{"G3 below a SET item", sql("UPDATE docs d SET x = (SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1)),", "@opt B", "y = 2 WHERE d.org_id = :org"), "inside NOT"},
+		{"G3 below an ORDER BY item", sql(docs, "ORDER BY (SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1)),", "@sort B", "d.x"), "inside NOT"},
+		{"G3 below a sort key", sql(docs, "ORDER BY", "@sort B", "(SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1))"), "inside NOT"},
 		{"reserved name One", sql(docs, "@opt One", "AND d.x = 1"), "reserved"},
 		{"reserved name Exec", sql(docs, "@opt Exec", "AND d.x = 1"), "reserved"},
 		{"reserved name OrderBy", sql(docs, "@opt OrderBy", "AND d.x = 1"), "reserved"},
@@ -787,6 +791,16 @@ func TestDialects(t *testing.T) {
 		_, err := Parse("q.sql", src+c.sql, c.o)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: want %q, got %v", c.sql, c.want, err)
+		}
+	}
+}
+
+// TestBeforeHeader has every kind of token where no query has started.
+func TestBeforeHeader(t *testing.T) {
+	for _, s := range []string{"SELECT", "'a'", `"a"`, "`a`", "[a]", "$$a$$", "1", ":a", "::", "(", "+"} {
+		_, err := Parse("q.sql", s+"\n-- name: Q :many\nSELECT 1", Options{Lex: LexOptions{DollarQuotes: s[0] == '$', Backticks: true, Brackets: true}})
+		if err == nil || !strings.Contains(err.Error(), "SQL before the first") {
+			t.Errorf("%s: %v", s, err)
 		}
 	}
 }
