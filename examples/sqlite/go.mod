@@ -1,6 +1,6 @@
 module github.com/ken-tunc/sqlopt/examples/sqlite
 
-go 1.26.0
+go 1.27.0
 
 require github.com/ncruces/go-sqlite3 v0.39.0
 

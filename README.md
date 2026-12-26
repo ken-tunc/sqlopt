@@ -73,7 +73,8 @@ sqlopt-postgres check  # for CI: is the code up to date, does Go code bypass it?
 
 `SQLOPT_DSN` names a server where sqlopt may create a scratch database, which it
 removes afterwards. Until the first release, build the command from a clone:
-`cd postgres && go build ./cmd/sqlopt-postgres`.
+`cd postgres && go build ./cmd/sqlopt-postgres`. sqlopt and the code it writes need
+Go 1.27 or later.
 
 For SQLite, use `sqlopt-sqlite` from the directory `sqlite`. It needs no server and
 no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
