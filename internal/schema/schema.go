@@ -103,7 +103,8 @@ func FindIDs(c *Catalog, named map[string]string) (IDs, error) {
 		}
 		ids[key] = name
 	}
-	seen := map[string]bool{} // also stops a circle of foreign keys
+	seen := map[string]bool{}      // also stops a circle of foreign keys
+	derived := map[string]string{} // Go type -> the key it was made for
 	var find func(t *Table, column string) (string, error)
 	find = func(t *Table, column string) (string, error) {
 		key := Key(t.Name, column)
@@ -132,6 +133,10 @@ func FindIDs(c *Catalog, named map[string]string) (IDs, error) {
 		}
 		if name == "" && len(t.PrimaryKey) == 1 && t.PrimaryKey[0] == column && canBeID(c.Column(t.Name, column).Type) {
 			name = idName(t.Name, column)
+			if other := derived[name]; other != "" {
+				return "", fmt.Errorf("%s and %s would both be %s; choose another name for one of them under \"types\"", other, key, name)
+			}
+			derived[name] = key
 		}
 		if name != "" {
 			ids[key] = name

@@ -178,6 +178,7 @@ func TestSearchPath(t *testing.T) {
 			t.Errorf("%s: %v", set, err)
 		}
 	}
+	open(t, "\\restrict a1B2\n\nCREATE TABLE a (id int);\n\n\\unrestrict a1B2\r\n")
 	s := open(t, "CREATE SCHEMA app; SET search_path = app; CREATE TABLE a (id int);")
 	if _, err := s.Describe(ctx, "SELECT id FROM a"); err != nil {
 		t.Errorf("a search path that was chosen is lost: %v", err)
@@ -207,6 +208,20 @@ CREATE TABLE tag (k int); CREATE TABLE mixed () INHERITS (base, tag);`)
 	}
 	if got := s.cat.Table("ev").Reads; fmt.Sprint(got) != "[ev_1]" {
 		t.Error(got)
+	}
+}
+
+// TestPartitionedKey refers to a table with partitions, which PostgreSQL lists too.
+func TestPartitionedKey(t *testing.T) {
+	s := open(t, `CREATE TABLE ev (id int PRIMARY KEY) PARTITION BY RANGE (id);
+CREATE TABLE ev_1 PARTITION OF ev FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id);
+CREATE TABLE ev_1a PARTITION OF ev_1 FOR VALUES FROM (0) TO (5);
+CREATE TABLE r (ev int REFERENCES ev, k int, part int REFERENCES ev_1) PARTITION BY LIST (k);
+CREATE TABLE r_1 PARTITION OF r FOR VALUES IN (1);`)
+	for _, table := range []string{"r", "r_1"} {
+		if got := fmt.Sprint(s.cat.Table(table).ForeignKeys); got != "[{[ev] ev [id]} {[part] ev_1 [id]}]" {
+			t.Errorf("%s: %s", table, got)
+		}
 	}
 }
 

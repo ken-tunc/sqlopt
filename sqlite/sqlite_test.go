@@ -65,6 +65,8 @@ func TestConditions(t *testing.T)  { property.Conditions(t, opener(t)) }
 func TestStatements(t *testing.T)  { property.Statements(t, opener(t)) }
 func TestPermissions(t *testing.T) { property.Permissions(t, opener(t)) }
 func TestWhole(t *testing.T)       { property.Whole(t, opener(t)) }
+func TestSmall(t *testing.T)       { property.Small(t, opener) }
+func TestWrites(t *testing.T)      { property.Writes(t, opener) }
 
 func TestCatalog(t *testing.T) {
 	s := open(t, `
@@ -350,6 +352,7 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		{"INSERT INTO users (id, name, docs) SELECT u.id, u.name, u.docs FROM users u RETURNING CAST(id + 1 AS INTEGER) AS next", "-> next int64"},
 		{"INSERT INTO users (id, name) SELECT z.column1, 'x' FROM (VALUES (1), (2)) z RETURNING id", "-> id int64!"},
 		{"UPDATE users SET docs = :docs WHERE id = :id RETURNING EXISTS (SELECT 1) AS e, name", "int64? int64 -> e bool! name string!"},
+		{"INSERT INTO docs (id, org) VALUES (:id, :org) ON CONFLICT (id) DO UPDATE SET note = :note WHERE docs.org = :mine RETURNING id", "int64 int64 string? int64 -> id int64!"},
 		{"INSERT INTO docs (id, org) VALUES (:id, :org) ON CONFLICT (id) DO UPDATE SET note = :note WHERE docs.org = excluded.org RETURNING id", "int64 int64 string? -> id int64!"},
 	} {
 		res, err := read(s, c.sql, map[string]string{"docs": "org"})

@@ -41,6 +41,8 @@ generate: need-dsn generate-sqlite
 	$(PG) gen internal/roundtrip/sqlopt.json
 	$(PG) gen ../examples/postgres/sqlopt.json
 
+# With SQLOPT_SCALE=10, "make postgres" and "make sqlite" run ten times as many
+# small random queries.
 postgres: need-dsn
 	cd postgres && go vet ./... && go test ./...
 	$(PG) check internal/roundtrip/sqlopt.json
