@@ -36,6 +36,7 @@ type compiler struct {
 	index map[string]int
 	body  []rt.Node
 	sorts bool
+	bare  bool // LexOptions.BareColumns
 }
 
 // ctx is what the enclosing SQL means for a marker.

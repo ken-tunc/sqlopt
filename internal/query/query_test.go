@@ -691,6 +691,7 @@ func TestExplicit(t *testing.T) {
 
 func TestDialects(t *testing.T) {
 	lite := Options{Lex: LexOptions{Backticks: true, Brackets: true, QuestionParams: true}}
+	fold := Options{Lex: LexOptions{Backticks: true, Brackets: true, FoldQuoted: true}, Require: pg.Require}
 	src := "-- name: Q :many\n"
 	for _, c := range []struct {
 		o         Options
@@ -707,6 +708,9 @@ func TestDialects(t *testing.T) {
 		{lite, "SELECT /* /* */ 1", ""},
 		{lite, `SELECT E'a\'`, ""},
 		{lite, `SELECT u&"a" FROM t`, ""},
+		{fold, "SELECT 1 FROM \"Docs\" d", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM [Docs] d WHERE d.`ORG_ID` = :org", ""},
+		{fold, "SELECT 1 FROM \"DOCS\" WHERE [Docs].org_id = :org", ""},
 		{pg, "SELECT `a`", "unexpected character"},
 		{pg, "SELECT t.j ? 'a', t.j @> t.k, t.a # 1 FROM t", ""},
 		{pg, `SELECT 'a\'`, ""},

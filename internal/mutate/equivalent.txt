@@ -16,10 +16,14 @@ query/facts.go neverNull: (c.word(end, "filter") || c.word(end, "over")) && c.pu
 query/facts.go values: i < cl.hi => <= # cl.hi is the keyword of the next clause
 query/facts.go inList: i >= 0 => > # a parenthesis at token 0 does not follow IN
 query/facts.go inList: m < i => <= # no parenthesis matches itself
-query/facts.go column: x.lo <= lo => < # a statement starts with a keyword, not with a column
-query/facts.go column: lo < x.hi => <= # hi is a parenthesis or the end
+query/facts.go armOf: x.lo <= i => < # a statement starts with a keyword, not with a column
+query/facts.go armOf: i < x.hi => <= # hi is a parenthesis or the end
 cli/cli.go write: literal 0o755 + 1 # permission of others, after the umask of the user
 cli/cli.go write: literal 0o644 + 1 # permission of others, after the umask of the user
 cli/lint.go reachSQL: remove why[p] = "go list does not find it" # go list -e reports every package it is asked for; this is a guard
 query/facts.go operator: i >= 0 => > # a statement does not start with an operator
 query/facts.go readsCTE: r.pos >= w.hi => > # w.hi is a comma or a keyword, never a relation
+query/facts.go fromSubquery: lo < r.pos => <= # a relation is never the parenthesis itself
+query/facts.go fromSubquery: r.pos < c.match[lo] => <= # a relation is never the parenthesis itself
+query/facts.go aggregate: j < c.match[i+1] => <= # a parenthesis is no name
+query/facts.go between: at > 0 => >= # token 0 starts the statement, so it is not BETWEEN

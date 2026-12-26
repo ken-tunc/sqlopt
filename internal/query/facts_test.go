@@ -52,6 +52,14 @@ func TestUses(t *testing.T) {
 		{"SELECT 1 FROM a WHERE x = :p AND n = :p", "a.x,a.n"},
 		{"UPDATE a SET x = 1 WHERE id = :p", "a.id"},
 		{"DELETE FROM a WHERE id = :p", "a.id"},
+		// Limits of BETWEEN.
+		{"SELECT 1 FROM a WHERE id BETWEEN :p AND :q", "a.id a.id"},
+		{"SELECT 1 FROM a z WHERE z.id NOT BETWEEN :p::int AND :q::int AND z.x = :r", "a.id a.id a.x"},
+		{"SELECT 1 FROM a WHERE id BETWEEN 1 AND :p AND x BETWEEN :q AND 2", "a.id a.x"},
+		{"SELECT 1 FROM a WHERE id + 1 BETWEEN :p AND :q", "- -"},
+		{"SELECT 1 FROM a WHERE id BETWEEN :p + 1 AND :q", "- -"},
+		{"SELECT 1 FROM a WHERE id BETWEEN 1 AND 2 AND :p", "-"},
+		{"SELECT 1 FROM a WHERE x AND :p", "-"},
 		// Lists.
 		{"SELECT 1 FROM a WHERE id = ANY(:p)", "a.id[]"},
 		{"SELECT 1 FROM a WHERE id = SOME(:p)", "a.id[]"},
@@ -191,12 +199,118 @@ func TestNulls(t *testing.T) {
 	}
 }
 
+func TestValueTypes(t *testing.T) {
+	for _, c := range []struct{ sql, want string }{
+		{"SELECT CAST(:a AS varchar(20)), CAST(:b AS double precision), CAST(:c + 1 AS int), f(:d AS int), CAST (:e AS s.int)", "varchar ( 20 ),double precision,,,s . int"},
+		{"SELECT 1 FROM t WHERE a LIKE :a AND a NOT LIKE :b AND a GLOB :c AND a MATCH :d AND a REGEXP :e", "text,text,text,text,text"},
+		{"SELECT 1 FROM t WHERE a LIKE :a || 'x' AND a LIKE -:b AND a = :c", ",,"},
+		{"SELECT cast, :a AS n", ""},
+		{"SELECT 1 FROM t LIMIT :a OFFSET :b", "integer,integer"},
+		{"SELECT 1 FROM t LIMIT :a + 1", ""},
+	} {
+		var got []string
+		for _, uses := range must(t, c.sql).Uses(func(_, _ string) bool { return false }) {
+			got = append(got, uses[0].Type)
+		}
+		if g := strings.Join(got, ","); g != c.want {
+			t.Errorf("%s\ngot  %s\nwant %s", c.sql, g, c.want)
+		}
+	}
+}
+
+func TestResultTypes(t *testing.T) {
+	for _, c := range []struct {
+		sql, want string
+		combined  bool
+	}{
+		{"SELECT CAST(a AS int), CAST(a AS char(3)) AS b, CAST(a AS int) c, CAST(a AS int) + 1, a FROM t", "int,char ( 3 ),int,,", false},
+		{"SELECT CAST(CAST(a AS int) AS text), cast, \"cast\"(a AS int) FROM t", "text,,", false},
+		{"SELECT count(*), count(a) + 1, count(*) FILTER (WHERE a) AS n, exists (SELECT 1), EXISTS (SELECT 1) = a, max(a), coalesce(a, 0), count FROM t", "integer,,integer,boolean,,,,", false},
+		{"SELECT 1, cast", ",", false},
+		{"SELECT CAST(a AS int), CAST(b AS int) FROM t UNION SELECT CAST(a AS int), b FROM t", "int,", true},
+		{"SELECT a FROM t UNION SELECT CAST(a AS int) FROM t", "", true},
+		{"SELECT CAST(a AS int), 1 FROM t UNION SELECT CAST(a AS int) FROM t", ",", true},
+		{"SELECT CAST(z.a AS int) FROM (SELECT a FROM t EXCEPT SELECT a FROM u) z", "int", true},
+		{"SELECT CAST(a AS int) FROM t WHERE a IN (SELECT 1 INTERSECT SELECT 2)", "int", false},
+		{"INSERT INTO t (a) SELECT CAST(b AS int) FROM u RETURNING CAST(a AS text)", "text", false},
+		{"SELECT DISTINCT CAST(a AS int) FROM t", "int", false},
+		{"SELECT CAST(a AS int), t.* FROM t", ",,", false},
+	} {
+		q := must(t, c.sql)
+		if got := strings.Join(q.ResultTypes(strings.Count(c.want, ",")+1), ","); got != c.want || q.Combined() != c.combined {
+			t.Errorf("%s\ngot  %s %t\nwant %s", c.sql, got, q.Combined(), c.want)
+		}
+	}
+}
+
+// TestBareColumns checks what SQLite allows: columns next to an aggregate, and
+// subqueries whose column keeps its origin.
+func TestBareColumns(t *testing.T) {
+	lite := Options{Lex: LexOptions{BareColumns: true}}
+	for _, c := range []struct{ sql, want string }{ // which of a, b can become NULL
+		{"SELECT 1 FROM a", ""},
+		{"SELECT x, max(y) FROM a", "a"},
+		{"SELECT x, \"max\"(y) FROM a", "a"},
+		{"SELECT x, max FROM a", ""},
+		{"SELECT x, upper(y) FROM a", ""},
+		{"SELECT x, max(y) FROM a GROUP BY x", ""},
+		{"SELECT x FROM a ORDER BY count(*)", "a"},
+		{"SELECT x FROM a HAVING count(*) > 0", "a"},
+		{"SELECT x, sum(y) OVER () FROM a", ""},
+		{"SELECT x, sum(y) FILTER (WHERE x) OVER () FROM a", ""},
+		{"SELECT x, sum(y) FILTER (WHERE x) FROM a", "a"},
+		{"SELECT x, max(y) FROM f(1)", "a b"},
+		{"WITH w AS (SELECT 1 FROM b) SELECT x, max(y) FROM w", "a b"},
+		{"WITH w AS (SELECT max(y) FROM b) SELECT x FROM a", "b"},
+		{"SELECT x FROM a JOIN (SELECT max(y) FROM b) z ON TRUE", "b"},
+		{"SELECT x FROM a WHERE x = (SELECT max(y) FROM b)", "b"},
+		{"SELECT x, (SELECT count(*) FROM b) FROM a", "b"},
+		{"SELECT x, 1 + (SELECT max(b.y) FROM b) FROM a", "b"},
+		{"SELECT x, 1 + (SELECT max(y) FROM b) FROM a", "a b"},
+		{"SELECT x, 1 + (SELECT max(f(b.y)) FROM b) FROM a", "b"},
+		{"SELECT x, 1 + (SELECT max(z.y) FROM b) FROM a z", "a b"},
+		{"SELECT x, 1 + (SELECT max(1) FROM b) FROM a", "b"},
+		{"SELECT x FROM a UNION SELECT max(y) FROM b", "a b"},
+		{"SELECT 1 FROM c WHERE x IN (SELECT y FROM a UNION SELECT max(y) FROM b)", "b"},
+		{"SELECT 1 FROM c WHERE x IN (SELECT max(y) FROM a UNION SELECT y FROM b GROUP BY y)", "a"},
+		{"SELECT (SELECT x FROM a)", "a"},
+		{"SELECT DISTINCT (SELECT x FROM a), 1 FROM b", "a"},
+		{"SELECT 1, ((SELECT x FROM a)) AS z FROM b", "a"},
+		{"SELECT ALL (SELECT x FROM a)", "a"},
+		{"SELECT", ""},
+		{"SELECT 1 + (SELECT x FROM a) FROM b", ""},
+		{"SELECT 1 FROM b WHERE (SELECT x FROM a)", ""},
+		{"SELECT (1), x FROM a", ""},
+		{"UPDATE b SET x = 1 WHERE x = :p RETURNING (SELECT x FROM a)", "a"},
+		{"SELECT 1 FROM b JOIN (SELECT (SELECT x FROM a)) z ON TRUE", "a"},
+	} {
+		qs, err := Parse("q.sql", "-- name: Q :many\n"+c.sql, lite)
+		if err != nil {
+			t.Errorf("%s: %v", c.sql, err)
+			continue
+		}
+		var got []string
+		for _, table := range []string{"a", "b"} {
+			if qs[0].MayBeNull(table) {
+				got = append(got, table)
+			}
+		}
+		if g := strings.Join(got, " "); g != c.want {
+			t.Errorf("%s\ngot  %q\nwant %q", c.sql, g, c.want)
+		}
+	}
+	if must(t, "SELECT x, max(y), (SELECT x FROM a) FROM a").MayBeNull("a") {
+		t.Error("other databases do not allow this")
+	}
+}
+
 func TestNeverNull(t *testing.T) {
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT count(*), a, exists (SELECT 1), count, count(b) + 1, sum(a) FROM t", "x.x..."},
 		{"SELECT count(*) AS n, count(*) n, count(*) + 1 AS n, count(*) n n FROM t", "xx.."},
 		{"SELECT coalesce(a, 0), coalesce(a, 'x'), coalesce(a, b), coalesce(a, 1 + 0), coalesce(0) FROM t", "xx..."},
 		{"SELECT count(*) FILTER (WHERE a), count(*) OVER (ORDER BY a) AS n, count(*) OVER w, count(*) FILTER (WHERE a) OVER () FROM t", "xx.x"},
+		{"SELECT CAST(count(*) AS int) AS n, CAST(a AS int), CAST(coalesce(a, 0) AS int), CAST(count(*) + 1 AS int), CAST(CAST(count(*) AS a) AS b) FROM t", "x.x.x"},
 		{"SELECT DISTINCT count(*), a FROM t", "x."},
 		{"SELECT ALL count(*), a FROM t", "x."},
 		{"SELECT DISTINCT ON (a, b) count(*), a FROM t", "x."},
@@ -205,7 +319,7 @@ func TestNeverNull(t *testing.T) {
 		{"SELECT a FROM t UNION SELECT count(*) FROM t", "."},
 		{"SELECT count(*) = (SELECT 1), a FROM t", ".."},
 		{"INSERT INTO t (a) SELECT count(*) FROM t RETURNING a", "."},
-		{"INSERT INTO t (a) VALUES (1) RETURNING count(*)", "."},
+		{"INSERT INTO t (a) VALUES (1) RETURNING EXISTS (SELECT 1), a", "x."},
 		{"(SELECT count(*) FROM t)", "."},
 		{"SELECT \"count\"(*), max(a), count (*) FROM t", "x.x"},
 	} {

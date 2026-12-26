@@ -64,6 +64,7 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 		if err != nil {
 			return nil, err
 		}
+		c.bare = o.Lex.BareColumns
 		for _, check := range []func() error{
 			func() error { return c.required(req) },
 			func() error { return c.upserts(req) },

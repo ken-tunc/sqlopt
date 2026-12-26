@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// LexOptions are the lexical differences between databases.
+// LexOptions are the differences between databases in how text is read.
 type LexOptions struct {
 	DollarQuotes   bool // $$text$$, $tag$text$tag$
 	EStrings       bool // E'a\'b'
@@ -20,6 +20,15 @@ type LexOptions struct {
 	Backticks      bool // `name`
 	Brackets       bool // [name]
 	QuestionParams bool // ? is a placeholder, not an operator
+	FoldQuoted     bool // "Name" is the same as name
+	BareColumns    bool // SELECT max(a), b FROM t is allowed; b is NULL without rows
+}
+
+func (o LexOptions) fold(name string) string {
+	if o.FoldQuoted {
+		return strings.ToLower(name)
+	}
+	return name
 }
 
 type tokKind uint8
@@ -238,7 +247,7 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 				return nil, fail(line, "unterminated identifier")
 			}
 			id := strings.ReplaceAll(src[i+1:end-1], string([]byte{c, c}), string(c))
-			if err := add(tQuoted, end, id); err != nil {
+			if err := add(tQuoted, end, o.fold(id)); err != nil {
 				return nil, err
 			}
 		case c == '[' && o.Brackets:
@@ -246,7 +255,7 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 			if end == -1 {
 				return nil, fail(line, "unterminated identifier")
 			}
-			if err := add(tQuoted, i+end+1, src[i+1:i+end]); err != nil {
+			if err := add(tQuoted, i+end+1, o.fold(src[i+1:i+end])); err != nil {
 				return nil, err
 			}
 		case c == '$':

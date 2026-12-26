@@ -1,5 +1,10 @@
 package query
 
+import (
+	"slices"
+	"strings"
+)
+
 // What the SQL text says about values and result columns. The database reports
 // their types, but not which column a value is compared with, or whether an
 // outer join can turn a column into NULL.
@@ -15,6 +20,9 @@ type Use struct {
 	Table, Column string
 	Stored        bool // INSERT ... VALUES (:v) or SET column = :v
 	List          bool // column = ANY(:v) or column <> ALL(:v)
+	// Type is the SQL type that the text gives to the value, for databases that
+	// do not report types: CAST(:v AS type), LIKE :v, LIMIT :v.
+	Type string
 }
 
 // Uses returns the uses of every value of q.Params. has reports whether a
@@ -31,11 +39,34 @@ func (q *Query) Uses(has func(table, column string) bool) [][]Use {
 		if !ok {
 			u.Table, u.Column, u.List = c.compared(i, has)
 		}
-		u.Line = t.line
+		u.Line, u.Type = t.line, c.typeAround(i)
 		p := c.index[t.id]
 		out[p] = append(out[p], u)
 	}
 	return out
+}
+
+// typeAround returns the type that the words around the value at i give it.
+func (c *compiler) typeAround(i int) string {
+	switch {
+	case c.word(i+1, "as") && c.punct(i-1, "(") && c.word(i-2, "cast"):
+		return c.text(i+2, c.match[i-1])
+	case c.operator(i + 1):
+	case c.word(i-1, "like") || c.word(i-1, "glob") || c.word(i-1, "match") || c.word(i-1, "regexp"):
+		return "text"
+	case c.word(i-1, "limit") || c.word(i-1, "offset"):
+		return "integer"
+	}
+	return ""
+}
+
+// text returns the tokens in [lo,hi) with single blanks.
+func (c *compiler) text(lo, hi int) string {
+	var words []string
+	for _, t := range c.toks[lo:hi] {
+		words = append(words, t.text)
+	}
+	return strings.Join(words, " ")
 }
 
 // Tables returns the name of every relation the query mentions.
@@ -72,13 +103,112 @@ func (q *Query) MayBeNull(table string) bool {
 		if setOps[c.keyword(a.lo)] && !a.condition {
 			return true // the other side decides too
 		}
+		empty := c.bare && c.aggregates(a)
 		for _, r := range a.refs {
-			if r.nullable && (r.table == "" || r.table == table || c.isCTE(r.table)) {
+			if (r.nullable || empty) && c.mayRead(r, table) {
+				return true
+			}
+		}
+	}
+	return c.bare && c.fromSubquery(table)
+}
+
+// mayRead reports whether r is table, or something that can contain it.
+func (c *compiler) mayRead(r *tableRef, table string) bool {
+	return r.table == "" || r.table == table || c.isCTE(r.table)
+}
+
+// fromSubquery reports whether a column of table can come out of a subquery
+// that stands for a single value, as in SELECT (SELECT id FROM docs WHERE ...).
+// It is NULL if there is no row.
+func (c *compiler) fromSubquery(table string) bool {
+	for _, a := range c.arms {
+		for _, cl := range c.clauses(a.lo, a.hi) {
+			if cl.kw != "select" && cl.kw != "returning" {
+				continue
+			}
+			for _, it := range c.splitComma(cl.body, cl.hi) {
+				lo := it.lo
+				for c.word(lo, "distinct") || c.word(lo, "all") {
+					lo++
+				}
+				for _, b := range c.arms { // nothing matches unless lo is a parenthesis
+					for _, r := range b.refs {
+						if lo < r.pos && r.pos < c.match[lo] && c.mayRead(r, table) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+var aggregates = set("avg", "count", "group_concat", "max", "min", "string_agg", "sum", "total",
+	"median", "percentile", "percentile_cont", "percentile_disc",
+	"json_group_array", "json_group_object", "jsonb_group_array", "jsonb_group_object")
+
+// aggregates reports whether a can return one row although it has found none,
+// because it has an aggregate function but no GROUP BY.
+func (c *compiler) aggregates(a *arm) bool {
+	found := false
+	for _, cl := range c.clauses(a.lo, a.hi) {
+		switch {
+		case setOps[cl.kw] && cl.lo > a.lo:
+			return found // the rest belongs to the next arm
+		case cl.kw == "group":
+			return false
+		case cl.kw == "select" || cl.kw == "having" || cl.kw == "order":
+			for i := cl.body; i < cl.hi; i++ {
+				found = found || c.aggregate(i, a)
+			}
+		}
+	}
+	return found
+}
+
+// aggregate reports whether an aggregate function of a starts at token i.
+func (c *compiler) aggregate(i int, a *arm) bool {
+	if !aggregates[c.toks[i].id] || !c.punct(i+1, "(") {
+		return false
+	}
+	end := c.match[i+1] + 1
+	if c.word(end, "filter") {
+		end = c.match[end+1] + 1
+	}
+	if c.word(end, "over") {
+		return false
+	}
+	if c.armOf(i) == a {
+		return true
+	}
+	// In a subquery it can still be one of a, if it is about the columns of a:
+	// SELECT (SELECT max(d.id)) FROM docs d.
+	for j := i + 2; j < c.match[i+1]; j++ {
+		if c.id(j) == "" || c.punct(j-1, ".") || c.punct(j+1, "(") {
+			continue
+		}
+		if !c.punct(j+1, ".") {
+			return true // cannot tell whose column it is
+		}
+		for _, r := range a.refs {
+			if r.alias == c.id(j) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// armOf returns the innermost arm around token i.
+func (c *compiler) armOf(i int) (a *arm) {
+	for _, x := range c.arms { // the last one is the innermost
+		if x.lo <= i && i < x.hi {
+			a = x
+		}
+	}
+	return a
 }
 
 func (c *compiler) isCTE(name string) bool {
@@ -93,35 +223,99 @@ func (c *compiler) isCTE(name string) bool {
 // NeverNull tells which of n result columns are never NULL because of how they
 // are computed: count(...), EXISTS (...) and coalesce(..., literal).
 func (q *Query) NeverNull(n int) []bool {
-	c := q.c
 	out := make([]bool, n)
-	var list *clause
-	for _, cl := range c.clauses(0, len(c.toks)) {
-		switch {
-		case setOps[cl.kw] || cl.kw == "returning":
-			return out
-		case cl.kw == "select":
-			list = &cl
+	if lists := q.c.results(n); len(lists) == 1 {
+		for i, it := range lists[0] {
+			out[i] = q.c.neverNull(it.lo, it.hi)
 		}
-	}
-	if list == nil {
-		return out
-	}
-	lo := list.body
-	if c.word(lo, "distinct") || c.word(lo, "all") {
-		lo++
-		if c.word(lo, "on") {
-			lo = c.match[lo+1] + 1
-		}
-	}
-	items := c.splitComma(lo, list.hi)
-	if len(items) != n { // a * stands for several columns
-		return out
-	}
-	for i, it := range items {
-		out[i] = c.neverNull(it.lo, it.hi)
 	}
 	return out
+}
+
+// ResultTypes tells the SQL types of n result columns, as far as the text shows
+// them: CAST(... AS type), count(...) and EXISTS (...). Others are "".
+func (q *Query) ResultTypes(n int) []string {
+	out := make([]string, n)
+	for k, items := range q.c.results(n) {
+		for i, it := range items {
+			t := q.c.typeOf(it.lo, it.hi)
+			if k > 0 && t != out[i] { // the sides of a UNION differ
+				t = ""
+			}
+			out[i] = t
+		}
+	}
+	return out
+}
+
+// Combined reports whether rows of the result come from both sides of a UNION
+// or the like, here or in a relation that the query reads.
+func (q *Query) Combined() bool {
+	return slices.ContainsFunc(q.c.arms, func(a *arm) bool { return setOps[q.c.keyword(a.lo)] && !a.condition })
+}
+
+// results returns the select list of every side of the query. It returns nil if
+// they are not n expressions each.
+func (c *compiler) results(n int) (lists [][]boolItem) {
+	for _, cl := range c.clauses(0, len(c.toks)) {
+		if cl.kw != "select" && cl.kw != "returning" {
+			continue
+		}
+		lo := cl.body
+		if c.word(lo, "distinct") || c.word(lo, "all") {
+			lo++
+			if c.word(lo, "on") {
+				lo = c.match[lo+1] + 1
+			}
+		}
+		items := c.splitComma(lo, cl.hi)
+		if cl.kw == "returning" {
+			lists = nil // INSERT INTO t SELECT ... RETURNING
+		}
+		if len(items) != n { // a * stands for several columns
+			return nil
+		}
+		lists = append(lists, items)
+	}
+	return lists
+}
+
+// call returns what stands in the parentheses of f(...) [AS name].
+func (c *compiler) call(f string, lo, hi int) (in span, ok bool) {
+	if !c.word(lo, f) || !c.punct(lo+1, "(") {
+		return in, false
+	}
+	end := c.match[lo+1]
+	return span{lo + 2, end}, c.named(end+1, hi)
+}
+
+// named reports whether an expression that ends before i is the whole item.
+func (c *compiler) named(i, hi int) bool {
+	return i == hi || c.word(i, "as") || i+1 == hi // AS is optional
+}
+
+// castType splits the inside of CAST(... AS type).
+func (c *compiler) castType(in span) (value span, typ string) {
+	for i := range c.top(in.lo, in.hi) {
+		if c.keyword(i) == "as" {
+			value, typ = span{in.lo, i}, c.text(i+1, in.hi)
+		}
+	}
+	return value, typ
+}
+
+func (c *compiler) typeOf(lo, hi int) string {
+	if in, ok := c.call("cast", lo, hi); ok {
+		_, typ := c.castType(in)
+		return typ
+	}
+	if _, ok := c.call("exists", lo, hi); ok {
+		return "boolean"
+	}
+	if c.word(lo, "count") && c.neverNull(lo, hi) {
+		return "integer"
+	}
+	return ""
 }
 
 func (c *compiler) neverNull(lo, hi int) bool {
@@ -131,6 +325,10 @@ func (c *compiler) neverNull(lo, hi int) bool {
 	end := c.match[lo+1]
 	switch c.toks[lo].id {
 	case "count", "exists":
+	case "cast":
+		if in, _ := c.castType(span{lo + 2, end}); !c.neverNull(in.lo, in.hi) {
+			return false
+		}
 	case "coalesce":
 		last := c.toks[end-1]
 		if !c.punct(end-2, ",") || last.kind != tNumber && last.kind != tString {
@@ -143,7 +341,7 @@ func (c *compiler) neverNull(lo, hi int) bool {
 	for (c.word(end, "filter") || c.word(end, "over")) && c.punct(end+1, "(") {
 		end = c.match[end+1] + 1
 	}
-	return end == hi || c.word(end, "as") || end+1 == hi // AS is optional
+	return c.named(end, hi)
 }
 
 // stored finds values that go directly into a column.
@@ -227,6 +425,9 @@ func (c *compiler) compared(i int, has func(table, column string) bool) (table, 
 	if table, column := c.inList(i, has); column != "" {
 		return table, column, false
 	}
+	if table, column := c.between(i, has); column != "" {
+		return table, column, false
+	}
 	before := i - 1
 	if c.word(before-1, "any") || c.word(before-1, "all") || c.word(before-1, "some") {
 		before, list = before-2, true
@@ -246,6 +447,27 @@ func (c *compiler) compared(i int, has func(table, column string) bool) (table, 
 	}
 	table, column = c.columnBefore(before, has)
 	return table, column, list && column != ""
+}
+
+// between returns the column before BETWEEN if token i is one of its limits. The
+// other limit must be a single token, or a value with casts.
+func (c *compiler) between(i int, has func(table, column string) bool) (table, column string) {
+	at := i - 1
+	if and := at; c.word(and, "and") {
+		for at--; at > 0 && !c.word(at, "between"); {
+			at--
+		}
+		if c.casts(at+2) != and {
+			return "", ""
+		}
+	}
+	if !c.word(at, "between") {
+		return "", ""
+	}
+	if c.word(at-1, "not") {
+		at--
+	}
+	return c.columnBefore(at, has)
 }
 
 // inList returns the column before IN (...) if token i is an item of its list.
@@ -314,13 +536,7 @@ func (c *compiler) column(lo, hi int, has func(table, column string) bool) (tabl
 	if name == "" {
 		return "", ""
 	}
-	var a *arm
-	for _, x := range c.arms { // the last one is the innermost
-		if x.lo <= lo && lo < x.hi {
-			a = x
-		}
-	}
-	for ; a != nil; a = a.parent {
+	for a := c.armOf(lo); a != nil; a = a.parent {
 		unknown := false // a relation here may have the column
 		for _, r := range a.refs {
 			switch {

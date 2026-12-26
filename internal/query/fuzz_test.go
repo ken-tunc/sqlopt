@@ -27,6 +27,15 @@ func FuzzParse(f *testing.F) {
 		f.Add(s, int64(1))
 	}
 	f.Fuzz(func(t *testing.T, src string, seed int64) {
+		// No crash in the other dialect either.
+		lite := LexOptions{Backticks: true, Brackets: true, QuestionParams: true, FoldQuoted: true, BareColumns: true}
+		if qs, err := Parse("q.sql", "-- name: Q :many\n"+src, Options{Lex: lite, Require: pg.Require}); err == nil {
+			for _, q := range qs {
+				q.Uses(func(table, column string) bool { return len(table) < len(column) })
+				q.ResultTypes(2)
+				q.MayBeNull("t")
+			}
+		}
 		q, err := parse(src)
 		if err != nil {
 			if _, ok := err.(*Error); !ok {
@@ -37,6 +46,7 @@ func FuzzParse(f *testing.F) {
 		// No crash, whatever the text. facts_test.go checks the answers.
 		q.Uses(func(table, column string) bool { return len(table) < len(column) })
 		q.NeverNull(2)
+		q.ResultTypes(2)
 		q.MayBeNull("t")
 		sorts := false
 		all := make([]bool, len(q.Frags))

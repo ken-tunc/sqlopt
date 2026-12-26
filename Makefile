@@ -35,8 +35,8 @@ PG = cd postgres && go run ./cmd/sqlopt-postgres
 need-dsn:
 	@test -n "$$SQLOPT_DSN" || { echo "SQLOPT_DSN is not set"; exit 1; }
 
-# Write the generated code of the example and of the round-trip test again.
-generate: need-dsn
+# Write the generated code of the examples and of the round-trip tests again.
+generate: need-dsn generate-sqlite
 	$(PG) gen internal/roundtrip/sqlopt.json
 	$(PG) gen ../examples/postgres/sqlopt.json
 
@@ -49,4 +49,19 @@ postgres: need-dsn
 mutate-postgres: need-dsn
 	cd postgres && go run github.com/ken-tunc/sqlopt/internal/mutate .
 
-.PHONY: test prove model mutate fuzz need-dsn generate postgres mutate-postgres
+LITE = cd sqlite && go run ./cmd/sqlopt-sqlite
+
+sqlite:
+	cd sqlite && go vet ./... && go test ./...
+	$(LITE) check internal/roundtrip/sqlopt.json
+	$(LITE) check ../examples/sqlite/sqlopt.json
+	cd examples/sqlite && go vet ./... && go test ./...
+
+generate-sqlite:
+	$(LITE) gen internal/roundtrip/sqlopt.json
+	$(LITE) gen ../examples/sqlite/sqlopt.json
+
+mutate-sqlite:
+	cd sqlite && go run github.com/ken-tunc/sqlopt/internal/mutate .
+
+.PHONY: test prove model mutate fuzz need-dsn generate postgres mutate-postgres sqlite generate-sqlite mutate-sqlite

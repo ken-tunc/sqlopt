@@ -1,7 +1,8 @@
 # sqlopt specification
 
-This document defines the notation and what sqlopt guarantees. PostgreSQL is
-supported; the tests run on versions 15 to 19.
+This document defines the notation and what sqlopt guarantees. PostgreSQL and
+SQLite are supported. The tests run on PostgreSQL 15 to 19 and on the SQLite that
+comes with the driver.
 
 ## Notation
 
@@ -102,7 +103,8 @@ needs real data. For each query:
 1. The query as written is prepared and planned. The types of values and result
    columns come from here.
 2. The template with every fragment and explicit parentheses must be the same
-   statement as the file. PostgreSQL parses both and prints its own reading.
+   statement as the file. PostgreSQL parses both and prints its own reading. SQLite
+   compiles both, and the programs must be equal.
 3. Every combination of fragments is prepared and planned, with all sort keys and
    with none. Every sort key is also tried alone, in both directions. Types must
    not change.
@@ -130,6 +132,33 @@ needs real data. For each query:
   stored as it is; what comes back is in UTC.
 - Types without a Go counterpart are an error where a query uses them.
 
+### SQLite
+
+SQLite knows the types of columns, but not those of values and expressions. It also
+accepts more than other databases.
+
+- A value has the type of the column it is compared with or stored in, `BETWEEN` and
+  `IN (...)` included. After `LIKE`, `GLOB`, `MATCH` and `REGEXP` it is text, after
+  `LIMIT` and `OFFSET` an integer. Anything else needs `CAST(:v AS INTEGER)`, or
+  another type.
+- A result column that is not a column of a table needs `CAST(... AS type) AS name`.
+  `count` and `EXISTS` are known. After a UNION every column needs a CAST on both
+  sides, because SQLite names the origin of one side only.
+- Declared types that are supported: `INTEGER`, `INT`, `BIGINT`, `SMALLINT` and
+  `TINYINT` (all `int64`), `TEXT`, `VARCHAR` and `CHAR`, `REAL`, `DOUBLE` and
+  `FLOAT`, `BLOB`, `BOOLEAN`. There is none for dates or decimals: SQLite stores
+  them as text or numbers, so the schema should say which.
+- A column can hold values of other types unless its table is `STRICT`. Reading such
+  a value is an error.
+- `SELECT id, max(x) FROM t` returns a row of NULLs for an empty table. All columns
+  next to an aggregate without GROUP BY are pointers, and so are those of views and
+  of subqueries that stand for one value.
+- A primary key can be NULL in SQLite, unless it is `INTEGER PRIMARY KEY`, or the
+  table is `STRICT` or `WITHOUT ROWID`, or it says NOT NULL.
+- Names ignore case, in quotes too, and become small letters. Use `created_at`
+  rather than `createdAt`. Text in double quotes is always a name.
+- SQLite stores NaN as NULL. The driver returns nil for an empty blob.
+
 ## Imports
 
 `lint`, which `check` includes, reads the imports of the whole module, tests and
@@ -141,8 +170,9 @@ files with build tags included. Outside the generated package it rejects:
   others, and any package that cannot be examined.
 
 `allow_dirs` exempts directories, such as test helpers. `allow_imports` exempts
-packages. Code that starts `psql` or speaks the network protocol of the database
-is not detected.
+packages. Code that starts `psql`, speaks the network protocol of the database, or
+opens an SQLite file with a library that does not use `database/sql` is not
+detected.
 
 ## Properties
 
@@ -172,11 +202,11 @@ the order of the values.
   condition, and the reader has to agree.
 - Random statements are rendered for random selections. The result must be the
   file without the unselected parts, and must pass G7 and G8 again.
-- Random conditions run on PostgreSQL for random selections and sort keys. Rows
+- Random conditions run on every database for random selections and sort keys. Rows
   and their order must be what a plain Go evaluation gives.
-- Random permission groups run on PostgreSQL: rows of other tenants never appear,
+- Random permission groups run on every database: rows of other tenants never appear,
   no permission gives no row, and forgetting one never adds a row (P1 to P3).
-- Random joins and subqueries run on PostgreSQL: a result column that is not a
+- Random joins, subqueries and aggregates run on every database: a result column that is not a
   pointer is never NULL.
 - Random values of every supported type go through the real driver and back.
   Preparing a statement does not prove that the driver can encode its values.
@@ -185,14 +215,15 @@ the order of the values.
 - `make mutate` breaks the code in one place at a time. The tests must notice
   every change, except those listed with a reason in
   [internal/mutate/equivalent.txt](internal/mutate/equivalent.txt).
-  `make mutate-postgres` does the same for the PostgreSQL module.
+  `make mutate-postgres` and `make mutate-sqlite` do the same for the modules of the
+  databases.
 
 ## Not guaranteed
 
 - That the SQL says what you meant.
 - That a forgotten filter outside a permission group keeps the result small.
   Only required conditions are always there.
-- Conditions hidden in database functions, or missing in a view that is listed
+- Conditions hidden in database functions and triggers, or missing in a view that is listed
   under `require`.
 - That less data in a subquery means fewer rows, if the query looks for what is
   missing. With a permission group inside `JOIN (SELECT count(*) AS n ...) x ON
