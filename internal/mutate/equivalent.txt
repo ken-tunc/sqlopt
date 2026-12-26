@@ -41,3 +41,6 @@ query/facts.go returnsWritten: literal 0 + 1 # only the last clause matters
 query/facts.go returnsWritten: i < last.hi => <= # nothing follows the last clause
 query/facts.go fromSubquery: lo < a.lo => <= # a statement never starts at the parenthesis around it
 query/facts.go fromSubquery: a.lo < c.match[lo] => <= # a statement never starts at a closing parenthesis
+cli/tx.go lintTx: remove continue # only saves time: a package that does not reach the generated one uses no transaction
+txuse/txuse.go usesLocal: c.lo <= v.Pos() => < # a function does not start with a variable
+txuse/txuse.go usesLocal: v.Pos() < c.hi => <= # a function ends with a brace, which separates it from the next variable

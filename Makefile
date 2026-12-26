@@ -22,7 +22,7 @@ model: prove
 
 # Break the code in one place at a time; the tests must notice every change.
 mutate:
-	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query ./internal/schema ./internal/check ./internal/gen ./internal/cli ./internal/coverage
+	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query ./internal/schema ./internal/check ./internal/gen ./internal/cli ./internal/coverage ./internal/txuse
 
 # Look for input that crashes the reader or breaks a rule after rendering.
 FUZZTIME ?= 60s

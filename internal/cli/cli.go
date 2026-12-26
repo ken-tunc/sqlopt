@@ -67,7 +67,8 @@ const usage = `usage: %s gen|check|lint [sqlopt.json]
 
   gen    check the queries against the database and write the Go code
   check  do the same, but only compare the code with what is there; also lint
-  lint   find imports with which Go code could run SQL itself
+  lint   find imports with which Go code could run SQL itself, and queries that
+         run outside a transaction although they are written inside one
 `
 
 // Main runs the command and returns the exit status.
@@ -94,7 +95,7 @@ func run(ctx context.Context, d check.Dialect, command, file string, stdout io.W
 	}
 	_, _, driver := d.Driver()
 	if command == "lint" {
-		return lint(cfg, driver)
+		return lint(cfg, driver, stdout)
 	}
 	files, err := build(ctx, cfg, d, stdout)
 	if err != nil {
@@ -102,7 +103,7 @@ func run(ctx context.Context, d check.Dialect, command, file string, stdout io.W
 	}
 	out := filepath.Join(cfg.dir, cfg.Out)
 	if command == "check" {
-		return errors.Join(compare(out, files), lint(cfg, driver))
+		return errors.Join(compare(out, files), lint(cfg, driver, stdout))
 	}
 	return write(out, files)
 }
