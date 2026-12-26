@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/ken-tunc/sqlopt/examples/postgres/db/gen"
@@ -79,7 +80,14 @@ func TestIsolation(t *testing.T) {
 		t.Run(c.standard+"/"+name(c.options), func(t *testing.T) {
 			dsn := dsn
 			if c.standard != "" {
-				dsn += "?default_transaction_isolation=" + c.standard
+				u, err := url.Parse(dsn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				q := u.Query() // SQLOPT_DSN can have settings of its own
+				q.Set("default_transaction_isolation", c.standard)
+				u.RawQuery = q.Encode()
+				dsn = u.String()
 			}
 			db, err := gen.Open(ctx, dsn)
 			if err != nil {
