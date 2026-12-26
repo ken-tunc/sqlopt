@@ -39,8 +39,8 @@ The file is valid SQL with every fragment present.
 |---|---|
 | G1. A comment starting with `@` that is not a valid marker | a typo makes an optional condition permanent |
 | G2. AND and OR mixed at the level of a marker | the cut would not follow SQL precedence |
-| G3. `@opt` inside `NOT`, `NOT IN`, `NOT EXISTS`, `EXCEPT` or an expression | leaving a condition out can widen the result |
-| G4. `@opt` on a condition of an AND that is inside an OR | forgetting it widens a permission |
+| G3. `@opt` inside `NOT`, `NOT IN`, `NOT EXISTS`, `EXCEPT` or an expression, in a CTE used in one of these, or on an OR condition that decides which rows an outer join finds | leaving a condition out can widen the result |
+| G4. `@opt` inside an OR, on a condition of an AND or on a JOIN of a subquery | forgetting it widens a permission |
 | G5. One name on both an OR condition and anything else | forgetting it can widen the result |
 | G6. A part that is always present uses an optional alias | the query breaks when the JOIN is left out |
 | G7. A table listed under `require` without its condition, or with an optional one | rows of other tenants become visible |
@@ -59,6 +59,10 @@ AND (
 ```
 
 Write the condition without a marker, or mark the whole group.
+
+G3 includes outer joins because `LEFT JOIN blocks b ON ... WHERE b.id IS NULL`
+looks for what is missing, like `NOT EXISTS`. An OR group in that ON without any
+selected condition finds no block, and every blocked row appears.
 
 ## Properties
 
