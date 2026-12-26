@@ -1,8 +1,7 @@
 # sqlopt specification
 
-This document defines the notation and what sqlopt guarantees. Whatever is
-marked *generator* needs the part that talks to the database and writes Go
-code, which is not in this repository yet.
+This document defines the notation and what sqlopt guarantees. PostgreSQL is
+supported; the tests run on versions 15 to 19.
 
 ## Notation
 
@@ -35,8 +34,8 @@ The file is valid SQL with every fragment present.
 
 ## Rejected before any code is generated
 
-`internal/query` enforces G1 to G8, and G6 as far as aliases go. G9 and the
-check of every combination against the database are *generator*.
+`internal/query` enforces G1 to G8 from the text. `internal/check` enforces G9
+and asks the database, as described under "What the database confirms".
 
 | Rule | Without it |
 |---|---|
@@ -77,7 +76,61 @@ Details that are easy to miss:
 - G7 on `INSERT ... ON CONFLICT DO UPDATE` needs a WHERE that compares the
   existing row with a `:param` or with `excluded`. The conflicting row may belong
   to another tenant.
+- G7 also rejects a view that reads a listed table, unless the view is listed
+  itself, and a listed column without a Go type of its own.
+- G9 allows 4,096 combinations. A query named under `sampled` may have more.
+  Then only pairs are checked: nothing, everything, every two fragments, and
+  everything but one. The command says so each time.
 - When sqlopt cannot tell, it rejects.
+
+## What the database confirms
+
+The generator creates an empty scratch database from the schema file. It never
+needs real data. For each query:
+
+1. The query as written is prepared and planned. The types of values and result
+   columns come from here.
+2. The template with every fragment and explicit parentheses must be the same
+   statement as the file. PostgreSQL parses both and prints its own reading.
+3. Every combination of fragments is prepared and planned, with all sort keys and
+   with none. Every sort key is also tried alone, in both directions. Types must
+   not change.
+4. The tables that the database sees must be those that G7 looked at.
+
+## Types
+
+- A single-column primary key gets its own Go type, and so do the columns that
+  refer to it: `documents.id` and `favorites.document_id` are both `DocumentID`.
+  Keys without a foreign key are named under `types`.
+- A value has the type of the column it is compared with or stored in. If sqlopt
+  does not recognise the comparison, the value has the plain type, and passing an
+  ID needs a visible conversion. A value used for two kinds of keys is an error.
+- Numbers written in Go code, such as `db.GetDoc(1, 2)`, fit every ID type. Go
+  offers no way to prevent that.
+- A result column is a pointer unless it is certain never to be NULL. That takes a
+  NOT NULL column that no outer join, UNION or GROUPING SETS can turn into NULL, or
+  `count`, `EXISTS`, or `coalesce` with a literal at the end.
+- A value may be NULL only if it is stored in nullable columns and used nowhere
+  else. Compared with a column, NULL would match nothing.
+- A nil slice is an empty array, except where the array may be NULL.
+- `numeric` is a `string`: Go has no decimal type, and a float loses digits.
+- `timestamp` and `date` have no time zone. The clock time of a `time.Time` is
+  stored as it is; what comes back is in UTC.
+- Types without a Go counterpart are an error where a query uses them.
+
+## Imports
+
+`lint`, which `check` includes, reads the imports of the whole module, tests and
+files with build tags included. Outside the generated package it rejects:
+
+- `database/sql`, `database/sql/driver`, `unsafe`, `plugin` and `C`;
+- the database driver;
+- any package of another module that uses `database/sql`, directly or through
+  others, and any package that cannot be examined.
+
+`allow_dirs` exempts directories, such as test helpers. `allow_imports` exempts
+packages. Code that starts `psql` or speaks the network protocol of the database
+is not detected.
 
 ## Properties
 
@@ -90,10 +143,10 @@ SQL's three-valued logic, so conditions may be NULL.
 | P2. If no condition of a permission group is selected, no row is returned | `Spec.no_permission_no_row` |
 | P3. Forgetting a permission never returns more rows (needs G4 and G5) | `Spec.forget_permission`, `Spec.forget_name` |
 | P4. The n-th placeholder receives the n-th value written in the SQL | `Spec.placeholders_ok` |
-| P5. The rendered text, read with SQL precedence, means what the template means | `Spec.text_means_template`; *generator*: the database confirms every cut |
-| P6. No selection that compiles leaves an alias undefined | `Spec.aliases_defined`; *generator*: every combination is prepared |
+| P5. The rendered text, read with SQL precedence, means what the template means | `Spec.text_means_template`; the database confirms every cut |
+| P6. No selection that compiles leaves an alias undefined | `Spec.aliases_defined`; every combination is prepared and planned |
 | P7. Chosen sort keys keep their order; with a unique key at the end, the order is total | `Spec.picks_in_order`, `Spec.order_total` |
-| P8. Code outside the generated package cannot run hand-written SQL | *generator*: Go types, `internal`, import check |
+| P8. Code outside the generated package cannot run hand-written SQL | Go types, `internal`, import check |
 
 The theorems are about the model. `make model` ties the Go renderer to it: both
 render the same random templates and must agree on the text, the sort keys and
@@ -107,21 +160,35 @@ the order of the values.
   condition, and the reader has to agree.
 - Random statements are rendered for random selections. The result must be the
   file without the unselected parts, and must pass G7 and G8 again.
+- Random conditions run on PostgreSQL for random selections and sort keys. Rows
+  and their order must be what a plain Go evaluation gives.
+- Random permission groups run on PostgreSQL: rows of other tenants never appear,
+  no permission gives no row, and forgetting one never adds a row (P1 to P3).
+- Random joins and subqueries run on PostgreSQL: a result column that is not a
+  pointer is never NULL.
+- Random values of every supported type go through the real driver and back.
+  Preparing a statement does not prove that the driver can encode its values.
+- Go code that must not compile is compiled, and has to fail for the right reason.
 - `make fuzz` feeds arbitrary text: no crash, no endless loop, no lost token.
 - `make mutate` breaks the code in one place at a time. The tests must notice
   every change, except those listed with a reason in
   [internal/mutate/equivalent.txt](internal/mutate/equivalent.txt).
+  `make mutate-postgres` does the same for the PostgreSQL module.
 
 ## Not guaranteed
 
 - That the SQL says what you meant.
 - That a forgotten filter outside a permission group keeps the result small.
   Only required conditions are always there.
-- Conditions hidden in views and database functions.
+- Conditions hidden in database functions, or missing in a view that is listed
+  under `require`.
 - That less data in a subquery means fewer rows, if the query looks for what is
   missing. With a permission group inside `LEFT JOIN (...) x ... WHERE x.id IS NULL`,
   forgetting the permission returns more rows. Conditions are checked for this
   (G3); a joined subquery, or a value computed in a select list, is not.
+- That the production database has the schema of the file. `db.Check` prepares
+  every query and finds missing tables and columns; it does not see that a column
+  has become nullable.
 - Anything if the configuration or CI checks are switched off. Protect both with
   a required review.
 

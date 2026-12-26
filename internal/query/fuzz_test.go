@@ -34,6 +34,10 @@ func FuzzParse(f *testing.F) {
 			}
 			return
 		}
+		// No crash, whatever the text. facts_test.go checks the answers.
+		q.Uses(func(table, column string) bool { return len(table) < len(column) })
+		q.NeverNull(2)
+		q.MayBeNull("t")
 		sorts := false
 		all := make([]bool, len(q.Frags))
 		for i, f := range q.Frags {

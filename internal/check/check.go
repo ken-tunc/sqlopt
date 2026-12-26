@@ -1,0 +1,240 @@
+// Package check compares what package query made of a query with what the
+// database makes of it, and finds the types.
+package check
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/ken-tunc/sqlopt/internal/query"
+	"github.com/ken-tunc/sqlopt/internal/rt"
+	"github.com/ken-tunc/sqlopt/internal/schema"
+)
+
+// Dialect is everything that differs between databases. Implementations live
+// in their own modules, so that a user depends on one driver only.
+type Dialect interface {
+	Lex() query.LexOptions
+	Placeholder() string
+	// Driver is the database/sql driver name, the package that registers it
+	// and the module it belongs to.
+	Driver() (name, pkg, module string)
+	// Open creates an empty scratch database and applies the schema.
+	Open(ctx context.Context, ddl string) (Session, error)
+}
+
+// Session is a scratch database.
+type Session interface {
+	Catalog() *schema.Catalog
+	// Describe prepares and plans a statement without running it.
+	Describe(ctx context.Context, sql string) (*Desc, error)
+	// Canonical returns the database's own reading of a statement. If it is
+	// equal for two statements, they are the same.
+	Canonical(ctx context.Context, sql string, params []schema.Type) (string, error)
+	// Tables lists the tables and views that a statement uses.
+	Tables(ctx context.Context, sql string, params []schema.Type) ([]string, error)
+	Close() error
+}
+
+// Desc is a prepared statement.
+type Desc struct {
+	Params  []schema.Type
+	Columns []schema.Column
+}
+
+// Options say what to insist on.
+type Options struct {
+	Placeholder string
+	Require     map[string]string // table -> column, as in query.Options
+	IDs         schema.IDs
+	// Sampled queries may have too many combinations to check them all.
+	Sampled []string
+}
+
+// Result is a checked query with its types.
+type Result struct {
+	*query.Query
+	Values   []Value // one for each of Query.Params
+	Columns  []schema.Column
+	Checked  int  // number of combinations tried
+	Complete bool // that was all of them
+}
+
+// Value is the type of a parameter.
+type Value struct {
+	Type schema.Type
+	ID   string // Go type of the key, if it is one
+	Null bool   // NULL may be passed
+}
+
+type checker struct {
+	Options
+	s    Session
+	q    *query.Query
+	file string
+}
+
+func (c *checker) fail(line int, f string, a ...any) error {
+	return &query.Error{File: c.file, Line: line, Query: c.q.Name, Msg: fmt.Sprintf(f, a...)}
+}
+
+// Query checks one query against the database.
+func Query(ctx context.Context, s Session, file string, q *query.Query, o Options) (*Result, error) {
+	c := &checker{Options: o, s: s, q: q, file: file}
+	written := q.Written(o.Placeholder)
+	desc, err := s.Describe(ctx, written)
+	if err != nil {
+		return nil, c.fail(q.Line, "the database rejects the query as written: %v", err)
+	}
+	if err := c.supported(desc); err != nil {
+		return nil, err
+	}
+	if err := c.cuts(ctx, written, desc); err != nil {
+		return nil, err
+	}
+	if err := c.tables(ctx, written, desc); err != nil {
+		return nil, err
+	}
+	r := &Result{Query: q, Columns: desc.Columns}
+	if err := c.shapes(ctx, desc, r); err != nil {
+		return nil, err
+	}
+	never := q.NeverNull(len(r.Columns))
+	for i := range r.Columns {
+		col := &r.Columns[i]
+		col.NotNull = never[i] || col.NotNull && !q.MayBeNull(col.Table)
+	}
+	r.Values, err = c.values(desc)
+	return r, err
+}
+
+func (c *checker) supported(d *Desc) error {
+	for i, p := range d.Params {
+		if p.Go == "" {
+			return c.fail(c.q.Line, ":%s has type %s, which is not supported; cast it to another type", c.q.Params[i], p.DB)
+		}
+	}
+	for _, col := range d.Columns {
+		if col.Type.Go == "" {
+			return c.fail(c.q.Line, "column %s has type %s, which is not supported; leave it out or cast it to another type", col.Name, col.Type.DB)
+		}
+	}
+	if (c.q.Kind == "exec") != (len(d.Columns) == 0) {
+		return c.fail(c.q.Line, "use :exec if, and only if, the query returns no columns")
+	}
+	return nil
+}
+
+// cuts lets the database confirm that every fragment ends where sqlopt thinks.
+func (c *checker) cuts(ctx context.Context, written string, d *Desc) error {
+	want, err := c.s.Canonical(ctx, written, d.Params)
+	if err != nil {
+		return c.fail(c.q.Line, "the database cannot show how it reads the query: %v", err)
+	}
+	got, err := c.s.Canonical(ctx, c.q.Explicit(c.Placeholder), d.Params)
+	if err != nil {
+		return c.fail(c.q.Line, "the database does not accept the fragments as sqlopt cuts them: %v", err)
+	}
+	if got != want {
+		return c.fail(c.q.Line, "the database reads the fragments in another way than sqlopt\n  written: %s\n  cut:     %s", want, got)
+	}
+	return nil
+}
+
+// tables makes sure that package query has seen every use of a listed table.
+func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
+	used, err := c.s.Tables(ctx, written, d.Params)
+	if err != nil {
+		return c.fail(c.q.Line, "the database cannot list the tables of the query: %v", err)
+	}
+	seen := c.q.Tables()
+	for _, name := range used {
+		if c.Require[name] != "" {
+			if !seen[name] {
+				return c.fail(c.q.Line, "%s is used in a way that sqlopt cannot check (it is listed under require)", name)
+			}
+			continue
+		}
+		if t := c.s.Catalog().Table(name); t != nil {
+			for _, r := range t.Reads {
+				if c.Require[r] != "" {
+					return c.fail(c.q.Line, "the view %s reads %s, which is listed under require; list the view too", name, r)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (c *checker) values(d *Desc) ([]Value, error) {
+	cat := c.s.Catalog()
+	out := make([]Value, len(d.Params))
+	for p, uses := range c.q.Uses(func(t, col string) bool { return cat.Column(t, col) != nil }) {
+		v := Value{Type: d.Params[p], Null: true}
+		for _, u := range uses {
+			col := cat.Column(u.Table, u.Column)
+			v.Null = v.Null && u.Stored && col != nil && !col.NotNull
+			if col == nil || u.List != v.Type.Array || col.Type.Go != v.Type.Go {
+				continue
+			}
+			id := c.IDs[schema.Key(u.Table, u.Column)]
+			if v.ID != "" && id != "" && v.ID != id {
+				return nil, c.fail(u.Line, ":%s is used as %s and as %s; use two values", c.q.Params[p], v.ID, id)
+			}
+			if id != "" {
+				v.ID = id
+			}
+		}
+		out[p] = v
+	}
+	return out, nil
+}
+
+// MaxShapes limits how many combinations of one query are checked.
+const MaxShapes = 4096
+
+// shapes tries the combinations of fragments.
+func (c *checker) shapes(ctx context.Context, d *Desc, r *Result) error {
+	q := c.q.Template(c.Placeholder)
+	sets, complete := every(q, MaxShapes)
+	if !complete {
+		if !slices.Contains(c.Sampled, c.q.Name) {
+			return c.fail(c.q.Line, "more than %d combinations of fragments, too many to check them all; split the query, or list it under \"sampled\" to check pairs only", MaxShapes)
+		}
+		sets = pairs(q)
+	}
+	r.Complete = complete
+	for _, s := range withSort(q, sets) {
+		r.Checked++
+		if err := c.shape(ctx, q, s, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *checker) shape(ctx context.Context, q *rt.Query, s shape, want *Desc) error {
+	text, params, err := rt.Render(q, s.on, s.order)
+	if errors.Is(err, rt.ErrNothingToSet) {
+		return nil // the same error at run time, before the database is asked
+	}
+	if err != nil {
+		return c.fail(c.q.Line, "%v", err)
+	}
+	got, err := c.s.Describe(ctx, text)
+	if err != nil {
+		return c.fail(c.q.Line, "invalid with %s: %v\n  %s", s.describe(q), err, text)
+	}
+	for i, p := range params {
+		if got.Params[i] != want.Params[p] {
+			return c.fail(c.q.Line, ":%s is %s in the whole query but %s with %s; add a cast",
+				c.q.Params[p], want.Params[p].DB, got.Params[i].DB, s.describe(q))
+		}
+	}
+	if !slices.Equal(got.Columns, want.Columns) {
+		return c.fail(c.q.Line, "the result columns change with %s", s.describe(q))
+	}
+	return nil
+}

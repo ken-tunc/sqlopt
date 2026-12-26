@@ -1,0 +1,275 @@
+package gen
+
+import (
+	"flag"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ken-tunc/sqlopt/internal/check"
+	"github.com/ken-tunc/sqlopt/internal/query"
+	"github.com/ken-tunc/sqlopt/internal/schema"
+)
+
+var update = flag.Bool("update", false, "write testdata/golden")
+
+var (
+	number = schema.Type{DB: "bigint", Go: "int64"}
+	text   = schema.Type{DB: "text", Go: "string"}
+	stamp  = schema.Type{DB: "timestamp", Go: "time.Time"}
+	data   = schema.Type{DB: "json", Go: "[]byte"}
+	mood   = schema.Type{DB: "mood", Go: "string", Enum: "mood"}
+)
+
+func array(t schema.Type) schema.Type { t.Array = true; t.DB += "[]"; return t }
+
+func table(name string, cols ...schema.Column) schema.Table {
+	for i := range cols {
+		cols[i].Table = name
+	}
+	return schema.Table{Name: name, Columns: cols}
+}
+
+func col(name string, t schema.Type) schema.Column {
+	return schema.Column{Name: name, Type: t, NotNull: true}
+}
+
+func null(name string, t schema.Type) schema.Column { return schema.Column{Name: name, Type: t} }
+
+func catalog() *schema.Catalog {
+	return &schema.Catalog{
+		Enums: []schema.Enum{{Name: "mood", Values: []string{"sad", `so "so"`}}},
+		Tables: []schema.Table{
+			table("docs", col("id", number), col("org_id", number), null("up_id", number), col("title", text), null("due_at", stamp),
+				col("mood", mood), null("last_mood", mood), null("moods", array(mood)), col("tags", array(text)), null("data", data), null("place", schema.Type{DB: "point"})),
+			table("notes", col("doc_id", number), col("body", text)),
+		},
+	}
+}
+
+var ids = schema.IDs{"docs.id": "DocID", "docs.org_id": "OrgID", "docs.up_id": "DocID", "notes.doc_id": "DocID"}
+
+// results reads queries as package check would return them. types are those of
+// the values, in order.
+func results(t *testing.T, sql string, cols map[string][]schema.Column, types map[string]check.Value) []*check.Result {
+	t.Helper()
+	qs, err := query.Parse("db/docs.sql", sql, query.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []*check.Result
+	for _, q := range qs {
+		r := &check.Result{Query: q, Columns: cols[q.Name]}
+		for _, p := range q.Params {
+			v, ok := types[p]
+			if !ok {
+				v = check.Value{Type: number}
+			}
+			r.Values = append(r.Values, v)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func input(files ...File) Input {
+	return Input{Package: "gen", Import: "example.com/app/gen", Driver: "pgx", DriverPkg: "embed", Placeholder: "$", Catalog: catalog(), IDs: ids, Files: files}
+}
+
+const queries = `
+-- name: Search :many
+SELECT * FROM notes n
+-- @opt InDoc
+JOIN docs d ON d.id = n.doc_id AND d.id = :doc_id
+WHERE n.body = :body
+  -- @opt Tagged
+  AND d.tags = :tags
+  -- @opt Pinned
+  AND EXISTS (SELECT 1 FROM pins p WHERE p.doc_id = d.id
+    -- @opt PinnedSince
+    AND p.at BETWEEN :since AND :until)
+  AND (
+    -- @opt Mine
+    n.owner = :q
+    -- @opt Nobody
+    OR n.owner IS NULL
+  )
+ORDER BY
+  -- @sort Body
+  n.body,
+  -- @sort Latest
+  n.at DESC NULLS LAST,
+  -- @sort Due
+  d.due_at NULLS FIRST,
+  -- @sort Title
+  d.title ASC,
+  n.id;
+
+-- name: Get :one
+SELECT d.id, NULL AS "last", now() AS at, d.moods, d.data, d.mood FROM docs d WHERE d.id = :id AND :rt AND :type AND :S AND :s AND :queryGet;
+
+-- name: Update :exec
+UPDATE docs SET
+  -- @opt Title
+  title = :title,
+  -- @opt Rest
+  due_at = :due_at, last_mood = :last_mood, moods = :moods, data = :data, tags = :tags, mood = :mood
+WHERE id = :id;
+`
+
+var (
+	resultColumns = map[string][]schema.Column{
+		"Search": {{Table: "notes", Name: "doc_id", Type: schema.Type{DB: "domain", Go: "int64"}, NotNull: true}, catalog().Tables[1].Columns[1]},
+		"Short":  catalog().Tables[1].Columns[1:],
+		"Get": {{Table: "docs", Name: "id", Type: number}, {Name: "last", Type: text}, {Name: "at", Type: stamp, NotNull: true},
+			{Table: "docs", Name: "moods", Type: array(mood)}, {Table: "docs", Name: "data", Type: data, NotNull: true}, {Table: "docs", Name: "mood", Type: mood, NotNull: true}},
+	}
+	valueTypes = map[string]check.Value{
+		"doc_id": {Type: number, ID: "DocID"}, "id": {Type: number, ID: "DocID"}, "body": {Type: text}, "tags": {Type: array(text)}, "since": {Type: stamp}, "until": {Type: stamp},
+		"title": {Type: text}, "due_at": {Type: stamp, Null: true}, "last_mood": {Type: mood, Null: true}, "moods": {Type: array(mood), Null: true}, "data": {Type: data, Null: true}, "mood": {Type: mood},
+	}
+)
+
+// files are three .sql files; the last one needs few imports.
+func files(t *testing.T) []File {
+	return []File{
+		{Name: "db/docs.sql", Queries: results(t, queries, resultColumns, valueTypes)}, {Name: "empty.sql"},
+		{Name: "short.sql", Queries: results(t, "-- name: Short :many\nSELECT body FROM notes", resultColumns, nil)},
+	}
+}
+
+func TestGolden(t *testing.T) {
+	files, err := Generate(input(files(t)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dir = "testdata/golden"
+	if *update {
+		for name, src := range files {
+			if !strings.HasPrefix(name, "internal/") {
+				os.MkdirAll(dir, 0o755)
+				if err := os.WriteFile(filepath.Join(dir, name+".txt"), src, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	want := []string{"db.go", "docs_sql.go", "internal/rt/array.go", "internal/rt/rt.go", "models.go", "short_sql.go"}
+	if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	for name, src := range files {
+		if !strings.HasPrefix(string(src), Header) {
+			t.Errorf("%s has no header", name)
+		}
+		if strings.HasPrefix(name, "internal/") {
+			original, err := os.ReadFile("../" + strings.TrimPrefix(name, "internal/"))
+			if err != nil || Header+string(original) != string(src) {
+				t.Errorf("%s is not a copy", name)
+			}
+			continue
+		}
+		golden, err := os.ReadFile(filepath.Join(dir, name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(golden) != string(src) {
+			t.Errorf("%s differs from testdata/golden; look at the change, then run go test ./internal/gen -update\n%s", name, src)
+		}
+	}
+}
+
+// TestCompiles builds the same code. What it does is tested with a real
+// database in the module of that database.
+func TestCompiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	files, err := Generate(input(files(t)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	files["../go.mod"] = []byte("module example.com/app\n\ngo 1.26\n")
+	for name, src := range files {
+		p := filepath.Join(dir, "gen", name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, src, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "vet", "./...")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestNoArrays(t *testing.T) {
+	in := input()
+	in.Catalog = &schema.Catalog{}
+	files, err := Generate(in)
+	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/rt.go"] == nil {
+		t.Error(err, len(files))
+	}
+}
+
+func TestErrors(t *testing.T) {
+	n := []schema.Column{{Name: "n", Type: number}}
+	one := func(name string) string { return "-- name: " + name + " :many\nSELECT 1;\n" }
+	for _, c := range []struct {
+		name, sql string
+		cols      []schema.Column
+		change    func(*Input)
+		want      string
+	}{
+		{"reserved query name", one("Tx"), n, nil, "db/docs.sql:1: Tx: this name is reserved"},
+		{"reserved query name", one("Close"), n, nil, "this name is reserved"},
+		{"reserved query name", one("Check"), n, nil, "this name is reserved"},
+		{"reserved query name", one("Queries"), n, nil, "this name is reserved"},
+		{"columns with one name", one("Q"), append(n, n...), nil, "Q: two columns become the Go name N"},
+		{"column without a name", one("Q"), []schema.Column{{Name: "?column?", Type: number}}, nil, "give it one with AS"},
+		{"row type taken", "-- name: Doc :many\nSELECT 1", n, func(in *Input) { in.Catalog.Tables[1].Name = "doc_rows" }, "DocRow is needed by the table doc_rows and by the query Doc"},
+		{"query type taken", one("Q"), n, func(in *Input) { in.Catalog.Tables[1].Name = "q_query" }, "QQuery is needed by"},
+		{"fragment type taken", "-- name: Q :many\nSELECT 1 FROM a\n-- @opt Row\nJOIN b ON TRUE\nWHERE TRUE\n-- @opt X\nAND b.x", n, nil, "QRow is needed by the query Q and by the query Q"},
+		{"order type taken", one("Q") + "-- name: R :many\nSELECT 1 ORDER BY\n-- @sort A\na", n, func(in *Input) { in.Catalog.Tables[1].Name = "r_order" }, "ROrder is needed by"},
+		{"key type taken", one("Q") + "-- name: R :many\nSELECT 1 ORDER BY\n-- @sort A\na", n, func(in *Input) { in.Catalog.Tables[1].Name = "r_sort_key" }, "RSortKey is needed by"},
+		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "db" }, ""},
+		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "Queries" }, ""},
+		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "DB" }, "DB is needed by sqlopt itself and by the table DB"},
+		{"enum value", "", nil, func(in *Input) { in.Catalog.Enums[0].Values = []string{"a b", "a_b"} }, "MoodAB is needed by the enum mood and by the enum mood"},
+		{"enum name", "", nil, func(in *Input) { in.Catalog.Enums[0].Name = "Tx" }, "Tx is needed by sqlopt itself and by the enum Tx"},
+		{"ID type", "", nil, func(in *Input) { in.IDs = schema.IDs{"docs.id": "Mood"} }, "Mood is needed by the key docs.id and by the enum mood"},
+		{"ID type", "", nil, func(in *Input) { in.IDs = schema.IDs{"docs.id": "Open"} }, "Open is needed by sqlopt itself and by the key docs.id"},
+		{"table columns", "", nil, func(in *Input) { in.Catalog.Tables[1].Columns[1].Name = "doc id" }, "table notes: two columns become the Go name DocID"},
+		{"package name", "", nil, func(in *Input) { in.Package = "a b" }, "models.go: "},
+	} {
+		cols := map[string][]schema.Column{}
+		for _, q := range []string{"Q", "R", "Doc", "Tx", "Close", "Check", "Queries"} {
+			cols[q] = c.cols
+		}
+		in := input(File{Name: "db/docs.sql", Queries: results(t, c.sql, cols, nil)})
+		if c.change != nil {
+			c.change(&in)
+		}
+		_, err := Generate(in)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestArgName(t *testing.T) {
+	for in, want := range map[string]string{
+		"org_id": "orgID", "id": "id", "url_path": "urlPath", "a": "a", "x_y": "xy", "x_yes": "xYes", "ab_c": "abC", "type": "type_", "q": "q_", "s": "s_", "h": "h_", "rt": "rt_",
+		"true": "true_", "false": "false_", "createdAt": "createdAt", "id2": "id2", "http_url": "httpurl", "été": "été",
+	} {
+		if got := argName(in); got != want {
+			t.Errorf("argName(%q) = %s, want %s", in, got, want)
+		}
+	}
+}

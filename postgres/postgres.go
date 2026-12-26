@@ -1,0 +1,319 @@
+// Package postgres connects sqlopt to PostgreSQL. It depends on pgx only.
+package postgres
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ken-tunc/sqlopt/internal/check"
+	"github.com/ken-tunc/sqlopt/internal/query"
+	"github.com/ken-tunc/sqlopt/internal/schema"
+)
+
+// Dialect is PostgreSQL. DSN names a server on which it may create databases.
+type Dialect struct{ DSN string }
+
+// Lex implements check.Dialect.
+func (Dialect) Lex() query.LexOptions {
+	return query.LexOptions{DollarQuotes: true, EStrings: true, NestedComments: true}
+}
+
+// Placeholder implements check.Dialect.
+func (Dialect) Placeholder() string { return "$" }
+
+// Driver implements check.Dialect.
+func (Dialect) Driver() (name, pkg, module string) {
+	return "pgx", "github.com/jackc/pgx/v5/stdlib", "github.com/jackc/pgx"
+}
+
+type session struct {
+	admin, conn *pgx.Conn
+	name        string // of the scratch database
+	cat         *schema.Catalog
+	types       map[uint32]schema.Type
+	columns     map[[2]uint32]schema.Column // by table OID and column number
+}
+
+// Open creates a scratch database with the schema.
+func (d Dialect) Open(ctx context.Context, ddl string) (check.Session, error) {
+	if d.DSN == "" {
+		return nil, errors.New("SQLOPT_DSN is not set; it names a PostgreSQL server where databases can be created")
+	}
+	cfg, err := pgx.ParseConfig(d.DSN)
+	if err != nil {
+		return nil, err
+	}
+	admin, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	name := "sqlopt_" + strings.ToLower(rand.Text())
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE template0"); err != nil {
+		return nil, errors.Join(err, admin.Close(ctx))
+	}
+	s := &session{admin: admin, name: name}
+	cfg.Database = name
+	if s.conn, err = pgx.ConnectConfig(ctx, cfg); err == nil {
+		err = s.load(ctx, ddl)
+	}
+	if err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
+}
+
+func (s *session) Close() error {
+	ctx := context.Background() // clean up even after a cancelled run
+	if s.conn != nil {
+		s.conn.Close(ctx)
+	}
+	_, err := s.admin.Exec(ctx, "DROP DATABASE "+s.name)
+	return errors.Join(err, s.admin.Close(ctx))
+}
+
+func (s *session) Catalog() *schema.Catalog { return s.cat }
+
+// Describe prepares the statement and plans it. Some errors are only found by
+// the planner, such as ON CONFLICT without a matching unique index.
+func (s *session) Describe(ctx context.Context, sql string) (*check.Desc, error) {
+	const name = "sqlopt_statement"
+	st, err := s.conn.PgConn().Prepare(ctx, name, sql, nil)
+	if err != nil {
+		return nil, err
+	}
+	args := ""
+	if n := len(st.ParamOIDs); n > 0 {
+		args = "(NULL" + strings.Repeat(", NULL", n-1) + ")"
+	}
+	_, err = s.conn.PgConn().Exec(ctx, "EXPLAIN EXECUTE "+name+args).ReadAll()
+	if err := errors.Join(err, s.conn.PgConn().Deallocate(ctx, name)); err != nil {
+		return nil, err
+	}
+	d := &check.Desc{}
+	for _, o := range st.ParamOIDs {
+		d.Params = append(d.Params, s.types[o])
+	}
+	for _, f := range st.Fields {
+		origin := s.columns[[2]uint32{f.TableOID, uint32(f.TableAttributeNumber)}]
+		c := schema.Column{Table: origin.Table, Name: f.Name, Type: s.types[f.DataTypeOID], NotNull: origin.NotNull}
+		d.Columns = append(d.Columns, c)
+	}
+	return d, nil
+}
+
+// probe puts the statement into the body of an SQL function. PostgreSQL keeps
+// its parse tree, which can be printed and has dependencies. The function is
+// looked up by name each time: a regproc constant would be cached.
+func (s *session) probe(ctx context.Context, sql string, params []schema.Type, read func(pgx.Tx) error) error {
+	tx, err := s.conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	args := make([]string, len(params))
+	for i, p := range params {
+		args[i] = p.DB
+	}
+	if _, err := tx.Exec(ctx, "CREATE FUNCTION sqlopt_probe("+strings.Join(args, ", ")+") RETURNS void LANGUAGE sql BEGIN ATOMIC "+sql+"; END"); err != nil {
+		return err
+	}
+	return read(tx)
+}
+
+// Canonical implements check.Session.
+func (s *session) Canonical(ctx context.Context, sql string, params []schema.Type) (out string, err error) {
+	err = s.probe(ctx, sql, params, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT pg_get_function_sqlbody(oid) FROM pg_proc WHERE proname = 'sqlopt_probe'").Scan(&out)
+	})
+	return out, err
+}
+
+// Tables implements check.Session.
+func (s *session) Tables(ctx context.Context, sql string, params []schema.Type) (out []string, err error) {
+	err = s.probe(ctx, sql, params, func(tx pgx.Tx) error {
+		out, err = collect(ctx, tx, `SELECT DISTINCT c.relname::text FROM pg_depend p JOIN pg_class c ON c.oid = p.refobjid
+			WHERE p.classid = 'pg_proc'::regclass AND p.objid = (SELECT oid FROM pg_proc WHERE proname = 'sqlopt_probe')
+			AND p.refclassid = 'pg_class'::regclass ORDER BY 1`, pgx.RowTo[string])
+		return err
+	})
+	return out, err
+}
+
+func collect[T any](ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, sql string, to pgx.RowToFunc[T]) ([]T, error) {
+	rows, err := q.Query(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, to)
+}
+
+// ---- schema ----
+
+// goTypes are the types of pg_catalog that are supported.
+var goTypes = map[string]string{
+	"int2": "int16", "int4": "int32", "int8": "int64", "float4": "float32", "float8": "float64", "bool": "bool",
+	"text": "string", "varchar": "string", "bpchar": "string", "citext": "string", "name": "string",
+	"numeric": "string", // Go has no decimal type, and a float would lose digits
+	"uuid":    "string", "timestamptz": "time.Time", "timestamp": "time.Time", "date": "time.Time",
+	"bytea": "[]byte", "json": "[]byte", "jsonb": "[]byte",
+}
+
+type pgType struct {
+	OID           uint32
+	Name, Full    string
+	Kind          string
+	Base, Element uint32
+	Labels        []string
+	BuiltIn       bool
+}
+
+func (s *session) load(ctx context.Context, ddl string) error {
+	if _, err := s.conn.Exec(ctx, ddl); err != nil {
+		return err
+	}
+	// Plans must not depend on the NULLs that Describe passes.
+	if _, err := s.conn.Exec(ctx, "SET plan_cache_mode = force_generic_plan"); err != nil {
+		return err
+	}
+	s.cat = &schema.Catalog{}
+	if err := s.loadTypes(ctx); err != nil {
+		return err
+	}
+	return s.loadTables(ctx)
+}
+
+func (s *session) loadTypes(ctx context.Context) error {
+	list, err := collect(ctx, s.conn, `SELECT t.oid, t.typname::text AS name, format_type(t.oid, NULL) AS full, t.typtype::text AS kind,
+		t.typbasetype AS base,
+		coalesce((SELECT e.oid FROM pg_type e WHERE e.oid = t.typelem AND e.typarray = t.oid), 0::oid) AS element,
+		ARRAY(SELECT e.enumlabel::text FROM pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) AS labels,
+		t.typnamespace = 'pg_catalog'::regnamespace OR t.typname = 'citext' AS builtin
+		FROM pg_type t ORDER BY t.typname, t.oid`, pgx.RowToStructByName[pgType])
+	if err != nil {
+		return err
+	}
+	byOID := map[uint32]pgType{}
+	for _, t := range list {
+		byOID[t.OID] = t
+		if t.Kind == "e" {
+			s.cat.Enums = append(s.cat.Enums, schema.Enum{Name: t.Name, Values: t.Labels})
+		}
+	}
+	var resolve func(t pgType) schema.Type
+	resolve = func(t pgType) schema.Type {
+		out := schema.Type{DB: t.Full}
+		switch {
+		case t.Kind == "d":
+			out = resolve(byOID[t.Base])
+			out.DB = t.Full
+		case t.Kind == "e":
+			out.Go, out.Enum = "string", t.Name
+		case t.Element != 0:
+			e := resolve(byOID[t.Element])
+			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" {
+				out.Go, out.Enum, out.Array = e.Go, e.Enum, true
+			}
+		case t.BuiltIn:
+			out.Go = goTypes[t.Name]
+		}
+		return out
+	}
+	s.types = map[uint32]schema.Type{}
+	for _, t := range list {
+		s.types[t.OID] = resolve(t)
+	}
+	return nil
+}
+
+type pgColumn struct {
+	Rel     uint32
+	Schema  string
+	Table   string
+	Num     uint32
+	Name    string
+	Type    uint32
+	NotNull bool
+}
+
+type pgConstraint struct {
+	Rel     uint32
+	Primary bool
+	Columns []string
+	Ref     string
+	Refs    []string
+}
+
+func (s *session) loadTables(ctx context.Context) error {
+	cols, err := collect(ctx, s.conn, `SELECT c.oid AS rel, n.nspname::text AS schema, c.relname::text AS "table",
+		a.attnum::int8 AS num, a.attname::text AS name, a.atttypid AS type, a.attnotnull AS notnull
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
+		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+		AND a.attnum > 0 AND NOT a.attisdropped ORDER BY c.relname, c.oid, a.attnum`, pgx.RowToStructByName[pgColumn])
+	if err != nil {
+		return err
+	}
+	s.columns = map[[2]uint32]schema.Column{}
+	index := map[uint32]int{} // table OID -> position in the catalog
+	for _, c := range cols {
+		if _, ok := index[c.Rel]; !ok {
+			if s.cat.Table(c.Table) != nil {
+				return fmt.Errorf("two schemas have a table %s, one is %s; sqlopt needs unique table names", c.Table, c.Schema)
+			}
+			index[c.Rel] = len(s.cat.Tables)
+			s.cat.Tables = append(s.cat.Tables, schema.Table{Name: c.Table})
+		}
+		col := schema.Column{Table: c.Table, Name: c.Name, Type: s.types[c.Type], NotNull: c.NotNull}
+		s.columns[[2]uint32{c.Rel, c.Num}] = col
+		t := &s.cat.Tables[index[c.Rel]]
+		t.Columns = append(t.Columns, col)
+	}
+	keys, err := collect(ctx, s.conn, `SELECT k.conrelid AS rel, k.contype = 'p' AS primary,
+		ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(n, i) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n ORDER BY u.i) AS columns,
+		coalesce(f.relname::text, '') AS ref,
+		ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY u(n, i) JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n ORDER BY u.i) AS refs
+		FROM pg_constraint k LEFT JOIN pg_class f ON f.oid = k.confrelid
+		WHERE k.contype IN ('p', 'f') ORDER BY k.conrelid, k.conname`, pgx.RowToStructByName[pgConstraint])
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		i, ok := index[k.Rel]
+		switch t := &s.cat.Tables[i]; {
+		case !ok:
+		case k.Primary:
+			t.PrimaryKey = k.Columns
+		default:
+			t.ForeignKeys = append(t.ForeignKeys, schema.ForeignKey{Columns: k.Columns, Table: k.Ref, Refs: k.Refs})
+		}
+	}
+	return s.loadViews(ctx, index)
+}
+
+// loadViews finds the tables behind every view.
+func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
+	type read struct {
+		View  uint32
+		Table string
+	}
+	reads, err := collect(ctx, s.conn, `WITH RECURSIVE direct AS (
+			SELECT DISTINCT r.ev_class AS view, d.refobjid AS rel FROM pg_rewrite r
+			JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
+			WHERE d.refobjid <> r.ev_class
+		), every AS (
+			SELECT * FROM direct UNION SELECT e.view, d.rel FROM every e JOIN direct d ON d.view = e.rel
+		)
+		SELECT e.view, c.relname::text AS "table" FROM every e JOIN pg_class c ON c.oid = e.rel ORDER BY 1, 2`, pgx.RowToStructByName[read])
+	for _, r := range reads {
+		if i, ok := index[r.View]; ok {
+			s.cat.Tables[i].Reads = append(s.cat.Tables[i].Reads, r.Table)
+		}
+	}
+	return err
+}

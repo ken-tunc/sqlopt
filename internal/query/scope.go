@@ -21,7 +21,7 @@ type span struct{ lo, hi int }
 type arm struct {
 	parent *arm
 	kind   string // insert, update, delete or "" for the rest
-	lo     int
+	lo, hi int
 	refs   []*tableRef
 	where  span
 	except bool   // on the right of an EXCEPT
@@ -222,7 +222,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 
 // analyze records every arm and relation below [lo,hi).
 func (c *compiler) analyze(lo, hi int, parent *arm) error {
-	a := &arm{parent: parent, lo: lo}
+	a := &arm{parent: parent, lo: lo, hi: hi}
 	if parent != nil {
 		for _, s := range parent.conds {
 			a.condition = a.condition || s.lo <= lo && lo < s.hi
@@ -270,7 +270,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			a.conds = append(a.conds, span{cl.body, cl.hi})
 		case "union", "intersect", "except":
 			// INTERSECT binds tighter than EXCEPT, so every later arm counts.
-			a = &arm{parent: parent, lo: cl.lo, condition: a.condition, except: a.except || cl.kw == "except"}
+			a = &arm{parent: parent, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except"}
 			c.arms = append(c.arms, a)
 		}
 		if err := c.nested(cl.body, cl.hi, a); err != nil {

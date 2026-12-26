@@ -1,0 +1,14 @@
+package rt
+
+import _ "embed"
+
+// Source is the code that is copied next to the generated code. This file is
+// not part of it.
+//
+//go:embed rt.go
+var Source []byte
+
+// ArraySource is copied too if the database has arrays.
+//
+//go:embed array.go
+var ArraySource []byte

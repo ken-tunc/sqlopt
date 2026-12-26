@@ -1,0 +1,179 @@
+// Package schema describes the tables and types of a database, and which Go
+// types they become.
+package schema
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Type is a database type and how Go sees it.
+type Type struct {
+	DB    string // as the database writes it
+	Go    string // Go type of the value, or of one element; "" if not supported
+	Enum  string // database name of the enum, then Go is "string"
+	Array bool
+}
+
+// Column is a column of a table or of a result.
+type Column struct {
+	Table   string // "" for a computed result column
+	Name    string
+	Type    Type
+	NotNull bool
+}
+
+// Table is a table or view.
+type Table struct {
+	Name        string
+	Columns     []Column
+	PrimaryKey  []string
+	ForeignKeys []ForeignKey
+	Reads       []string // tables a view reads, directly or through other views
+}
+
+// ForeignKey says that Columns hold the values of Refs in Table.
+type ForeignKey struct {
+	Columns []string
+	Table   string
+	Refs    []string
+}
+
+// Enum becomes a Go string type with constants.
+type Enum struct {
+	Name   string
+	Values []string
+}
+
+// Catalog is the whole schema.
+type Catalog struct {
+	Tables []Table
+	Enums  []Enum
+}
+
+// Table returns the table with this name, or nil.
+func (c *Catalog) Table(name string) *Table {
+	for i := range c.Tables {
+		if c.Tables[i].Name == name {
+			return &c.Tables[i]
+		}
+	}
+	return nil
+}
+
+// Column returns the column, or nil.
+func (c *Catalog) Column(table, column string) *Column {
+	if t := c.Table(table); t != nil {
+		for i := range t.Columns {
+			if t.Columns[i].Name == column {
+				return &t.Columns[i]
+			}
+		}
+	}
+	return nil
+}
+
+// Key names a column as table.column.
+func Key(table, column string) string { return table + "." + column }
+
+// IDs maps table.column to the Go type that only values of that key have.
+type IDs map[string]string
+
+// FindIDs gives every single-column primary key its own Go type. Foreign keys
+// get the type of what they refer to. named adds or overrides types, for keys
+// that the schema does not show.
+func FindIDs(c *Catalog, named map[string]string) (IDs, error) {
+	ids := IDs{}
+	for key, name := range named {
+		table, column, _ := strings.Cut(key, ".")
+		col := c.Column(table, column)
+		if col == nil {
+			return nil, fmt.Errorf("types: no column %q in the schema", key)
+		}
+		if !canBeID(col.Type) {
+			return nil, fmt.Errorf("types: %s is %s; only integers, text and uuid can have a type of their own", key, col.Type.DB)
+		}
+		if GoName(name) != name {
+			return nil, fmt.Errorf("types: %q is not an exported Go name; use %q", name, GoName(name))
+		}
+		ids[key] = name
+	}
+	seen := map[string]bool{} // also stops a circle of foreign keys
+	var find func(t *Table, column string) (string, error)
+	find = func(t *Table, column string) (string, error) {
+		key := Key(t.Name, column)
+		if name, ok := ids[key]; ok || seen[key] {
+			return name, nil
+		}
+		seen[key] = true
+		name, from := "", ""
+		for _, fk := range t.ForeignKeys {
+			i := slices.Index(fk.Columns, column)
+			to := c.Table(fk.Table)
+			if i < 0 || to == nil {
+				continue
+			}
+			other, err := find(to, fk.Refs[i])
+			if err != nil {
+				return "", err
+			}
+			if other == "" {
+				continue
+			}
+			if name != "" && name != other {
+				return "", fmt.Errorf("%s refers to %s and to %s; choose its type under \"types\"", key, from, fk.Table)
+			}
+			name, from = other, fk.Table
+		}
+		if name == "" && len(t.PrimaryKey) == 1 && t.PrimaryKey[0] == column && canBeID(c.Column(t.Name, column).Type) {
+			name = idName(t.Name, column)
+		}
+		if name != "" {
+			ids[key] = name
+		}
+		return name, nil
+	}
+	for i := range c.Tables {
+		for _, col := range c.Tables[i].Columns {
+			if _, err := find(&c.Tables[i], col.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return ids, sameType(c, ids)
+}
+
+// sameType checks that all columns of an ID type have one Go type.
+func sameType(c *Catalog, ids IDs) error {
+	first := map[string]Column{}
+	for _, t := range c.Tables {
+		for _, col := range t.Columns {
+			name := ids[Key(t.Name, col.Name)]
+			if name == "" {
+				continue
+			}
+			if old, ok := first[name]; ok && old.Type.Go != col.Type.Go {
+				return fmt.Errorf("%s would be %s for %s.%s and %s for %s.%s; choose another name for one of them under \"types\"",
+					name, old.Type.Go, old.Table, old.Name, col.Type.Go, t.Name, col.Name)
+			}
+			first[name] = col
+		}
+	}
+	return nil
+}
+
+func canBeID(t Type) bool {
+	switch t.Go {
+	case "int16", "int32", "int64", "string":
+		return t.Enum == "" && !t.Array
+	}
+	return false
+}
+
+// idName is DocumentID for documents.id and documents.document_id, and
+// CountryCode for countries.code.
+func idName(table, column string) string {
+	one := Singular(table)
+	return GoName(one + "_" + strings.TrimPrefix(column, one+"_"))
+}
