@@ -21,7 +21,7 @@ model: prove
 
 # Break the code in one place at a time; the tests must notice every change.
 mutate:
-	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query ./internal/schema ./internal/check ./internal/gen ./internal/cli
+	go run ./internal/mutate -equivalent internal/mutate/equivalent.txt ./internal/rt ./internal/query ./internal/schema ./internal/check ./internal/gen ./internal/cli ./internal/coverage
 
 # Look for input that crashes the reader or breaks a rule after rendering.
 FUZZTIME ?= 60s
@@ -64,4 +64,24 @@ generate-sqlite:
 mutate-sqlite:
 	cd sqlite && go run github.com/ken-tunc/sqlopt/internal/mutate .
 
-.PHONY: test prove model mutate fuzz need-dsn generate postgres mutate-postgres sqlite generate-sqlite mutate-sqlite
+# Count which statements the tests of all modules run. "make -j3 cover" runs the
+# modules at the same time.
+COVER ?= $(CURDIR)/coverage
+PROFILE = go test -count=1 -coverpkg=github.com/ken-tunc/sqlopt/... -coverprofile=$(COVER)
+
+cover: cover-core cover-postgres cover-sqlite
+	go run ./internal/coverage $(COVER)
+
+cover-core:
+	mkdir -p $(COVER)
+	$(PROFILE)/core.out ./...
+
+cover-postgres: need-dsn
+	mkdir -p $(COVER)
+	cd postgres && $(PROFILE)/postgres.out ./...
+
+cover-sqlite:
+	mkdir -p $(COVER)
+	cd sqlite && $(PROFILE)/sqlite.out ./...
+
+.PHONY: cover cover-core cover-postgres cover-sqlite test prove model mutate fuzz need-dsn generate postgres mutate-postgres sqlite generate-sqlite mutate-sqlite
