@@ -194,7 +194,7 @@ func TestCompiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	files["../go.mod"] = []byte("module example.com/app\n\ngo 1.26\n")
+	files["../go.mod"] = []byte("module example.com/app\n\ngo 1.27\n")
 	for name, src := range files {
 		p := filepath.Join(dir, "gen", name)
 		os.MkdirAll(filepath.Dir(p), 0o755)
