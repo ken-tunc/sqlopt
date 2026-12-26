@@ -17,3 +17,8 @@ var ArraySource []byte
 //
 //go:embed json.go
 var JSONSource []byte
+
+// RangeSource is copied too if the database has ranges.
+//
+//go:embed range.go
+var RangeSource []byte

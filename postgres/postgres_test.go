@@ -40,10 +40,12 @@ CREATE TYPE other.level AS ENUM ('low');
 CREATE DOMAIN email AS citext NOT NULL;
 CREATE DOMAIN work AS email;
 CREATE TYPE pair AS (a int, b int);
+CREATE TYPE floats AS RANGE (subtype = float8);
+CREATE DOMAIN stay AS daterange;
 CREATE TABLE orgs (id bigint PRIMARY KEY);
 CREATE TABLE other.users (org bigint REFERENCES orgs, nr int, mail work, primary key (nr, org), gone int);
 ALTER TABLE other.users DROP COLUMN gone;
-CREATE TABLE posts (up bigint, id uuid, org bigint NOT NULL, nr int, m mood, l other.level[], tags text[], at time, p pair, ps pair[], ds date[], bs bytea[], es email[], v int2vector, ch "char",
+CREATE TABLE posts (up bigint, id uuid, org bigint NOT NULL, nr int, m mood, l other.level[], tags text[], at time, p pair, ps pair[], ds date[], bs bytea[], es email[], v int2vector, ch "char", r tstzrange, rs int4range[], mr nummultirange, own floats, d stay,
   PRIMARY KEY (id), FOREIGN KEY (nr, org) REFERENCES other.users (nr, org));
 CREATE VIEW recent AS SELECT id, org FROM posts;
 CREATE VIEW names AS SELECT u.mail, r.id FROM other.users u JOIN recent r ON r.org = u.org;
@@ -95,6 +97,11 @@ posts key [id] reads [] refs [{[nr org] users [nr org]}]
   es email[] = "string" "" array:true notnull:false
   v int2vector = "" "" array:false notnull:false
   ch "char" = "" "" array:false notnull:false
+  r tstzrange = "pgrange.Range[time.Time]" "" array:false notnull:false
+  rs int4range[] = "" "" array:false notnull:false
+  mr nummultirange = "" "" array:false notnull:false
+  own floats = "" "" array:false notnull:false
+  d stay = "pgrange.Range[time.Time]" "" array:false notnull:false
 recent key [] reads [posts] refs []
   id uuid = "string" "" array:false notnull:false
   org bigint = "int64" "" array:false notnull:false
@@ -155,7 +162,7 @@ CREATE FUNCTION pick(anyelement, anyelement) RETURNS anyelement LANGUAGE sql AS 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(d.Params); got != "[{integer int32  false false} {email string  false false} {work string  false false}]" {
+	if got := fmt.Sprint(d.Params); got != "[{integer int32  false false } {email string  false false } {work string  false false }]" {
 		t.Error(got)
 	}
 	if _, err := s.Describe(ctx, "INSERT INTO a (mail) VALUES ($1) ON CONFLICT (id) DO NOTHING"); err == nil || !strings.Contains(err.Error(), "no unique or exclusion constraint") {
@@ -349,5 +356,47 @@ func TestJSONTypes(t *testing.T) {
 	}
 	if got != "bcd" {
 		t.Error(got)
+	}
+}
+
+// TestRangeTypes checks the types of the bounds, and that a point is not taken for a range.
+func TestRangeTypes(t *testing.T) {
+	s := open(t, "CREATE DOMAIN stay AS daterange; CREATE TABLE a (id int4range PRIMARY KEY, b int8range, c numrange, d tsrange, e tstzrange, f daterange, g stay, h int4multirange, i int)")
+	got := ""
+	for _, c := range s.Catalog().Tables[0].Columns {
+		got += fmt.Sprintf("%s %s %s\n", c.Name, c.Type.Go, c.Type.Range)
+	}
+	if got != `id pgrange.Range[int32] int4
+b pgrange.Range[int64] int8
+c pgrange.Range[string] numeric
+d pgrange.Range[time.Time] timestamp
+e pgrange.Range[time.Time] timestamptz
+f pgrange.Range[time.Time] date
+g pgrange.Range[time.Time] date
+h  
+i int32 
+` {
+		t.Error(got)
+	}
+	if ids, err := schema.FindIDs(s.Catalog(), nil); err != nil || len(ids) != 0 {
+		t.Error("a range is no ID", ids, err)
+	}
+	for sql, want := range map[string]string{
+		"SELECT i FROM a WHERE e @> $1":              "timestamptz",
+		"SELECT i FROM a WHERE e @> $1::timestamptz": "",
+		"SELECT i FROM a WHERE i <@ $1::int4range":   "int4",
+	} {
+		if d, err := s.Describe(ctx, sql); err != nil || d.Params[0].Range != want {
+			t.Errorf("%s: %+v %v", sql, d, err)
+		}
+	}
+	for sql, want := range map[string]string{
+		"SELECT h FROM a":                 "column h has type int4multirange, which is not supported",
+		"SELECT i FROM a WHERE h = :h":    ":h has type int4multirange, which is not supported",
+		"SELECT array_agg(f) AS f FROM a": "column f has type daterange[], which is not supported",
+	} {
+		if _, err := read(s, sql, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", sql, err)
+		}
 	}
 }

@@ -85,6 +85,10 @@ A column listed under `json` is read and stored as your own struct. A document w
 field that the struct does not have is an error, so nothing is lost when you write it
 back. [SPEC.md](SPEC.md#json) says how to add a field safely.
 
+Ranges of PostgreSQL have their own Go type, in the package `pgrange` below the generated
+one: `pgrange.Of(from, to)` is `[from,to)`. A range that was never set is an error, not
+"everything". [SPEC.md](SPEC.md#ranges) has the rules.
+
 Protect `sqlopt.json` and the CI configuration with a required review. They are
 what an author, human or AI, would have to change to get around the checks.
 

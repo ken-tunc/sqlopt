@@ -102,3 +102,21 @@ CREATE TABLE documents (
   other_jsonb jsonb,
   plain jsonb
 );
+
+-- The table is called like the Go type for ranges, which must not matter.
+CREATE DOMAIN stay AS daterange CHECK (NOT isempty(VALUE) OR isempty(VALUE));
+CREATE TABLE ranges (
+  id int4 PRIMARY KEY,
+  a_tstzrange tstzrange NOT NULL,
+  a_tsrange tsrange NOT NULL,
+  a_daterange daterange NOT NULL,
+  a_int4range int4range NOT NULL,
+  a_int8range int8range NOT NULL,
+  a_numrange numrange NOT NULL,
+  other_tstzrange tstzrange,
+  other_tsrange tsrange,
+  other_daterange stay,
+  other_int4range int4range,
+  other_int8range int8range,
+  other_numrange numrange
+);

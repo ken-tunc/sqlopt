@@ -92,3 +92,44 @@ UPDATE documents SET a_jsonb = (SELECT :document::jsonb) WHERE id = :id;
 
 -- name: GetDocument :one
 SELECT a_jsonb FROM documents WHERE id = :id;
+
+-- name: AddRange :one
+INSERT INTO ranges (id, a_tstzrange, a_tsrange, a_daterange, a_int4range, a_int8range, a_numrange, other_tstzrange, other_tsrange, other_daterange, other_int4range, other_int8range, other_numrange)
+VALUES (:id, :a_tstzrange, :a_tsrange, :a_daterange, :a_int4range, :a_int8range, :a_numrange, :other_tstzrange, :other_tsrange, :other_daterange, :other_int4range, :other_int8range, :other_numrange)
+RETURNING *;
+
+-- name: FindRange :one
+SELECT * FROM ranges
+WHERE id = :id
+  AND a_tstzrange = :a_tstzrange
+  AND a_tsrange = :a_tsrange
+  AND a_daterange = :a_daterange
+  AND a_int4range = :a_int4range
+  AND a_int8range = :a_int8range
+  AND a_numrange = :a_numrange;
+
+-- name: DescribeRange :one
+-- What PostgreSQL itself says about the stored ranges.
+SELECT lower(a_tstzrange) AS tstz_lower, upper(a_tstzrange) AS tstz_upper, lower_inc(a_tstzrange) AS tstz_lower_inc, upper_inc(a_tstzrange) AS tstz_upper_inc, isempty(a_tstzrange) AS tstz_empty,
+  lower(a_tsrange) AS ts_lower, upper(a_tsrange) AS ts_upper, lower_inc(a_tsrange) AS ts_lower_inc, upper_inc(a_tsrange) AS ts_upper_inc, isempty(a_tsrange) AS ts_empty,
+  lower(a_daterange) AS date_lower, upper(a_daterange) AS date_upper, lower_inc(a_daterange) AS date_lower_inc, upper_inc(a_daterange) AS date_upper_inc, isempty(a_daterange) AS date_empty,
+  lower(a_int4range) AS int4_lower, upper(a_int4range) AS int4_upper, lower_inc(a_int4range) AS int4_lower_inc, upper_inc(a_int4range) AS int4_upper_inc, isempty(a_int4range) AS int4_empty,
+  lower(a_int8range) AS int8_lower, upper(a_int8range) AS int8_upper, lower_inc(a_int8range) AS int8_lower_inc, upper_inc(a_int8range) AS int8_upper_inc, isempty(a_int8range) AS int8_empty,
+  lower(a_numrange) AS num_lower, upper(a_numrange) AS num_upper, lower_inc(a_numrange) AS num_lower_inc, upper_inc(a_numrange) AS num_upper_inc, isempty(a_numrange) AS num_empty
+FROM ranges WHERE id = :id;
+
+-- name: Covering :many
+-- A point needs a cast: without one, PostgreSQL takes it for a range.
+SELECT r.id, o.other_daterange AS next, o.a_int4range AS numbers FROM ranges r LEFT JOIN ranges o ON o.id = r.id + 1
+WHERE r.a_tstzrange @> :at::timestamptz
+  -- @opt Around
+  AND r.a_tstzrange @> :part
+ORDER BY r.id;
+
+-- name: BoundOf :one
+-- The same moment as a value of its own and as a bound.
+SELECT :at::timestamptz = lower(:range::tstzrange) AS tstz, :clock::timestamp = lower(:ts_range::tsrange) AS ts, :day::date = lower(:date_range::daterange) AS date;
+
+-- name: ReadRange :one
+-- Bounds that Go cannot make.
+SELECT :tstz::text::tstzrange AS tstz, :ts::text::tsrange AS ts, :date::text::daterange AS date, :num::text::numrange AS num;

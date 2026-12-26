@@ -14,7 +14,8 @@ type Type struct {
 	Go    string // Go type of the value, or of one element; "" if not supported
 	Enum  string // database name of the enum, then Go is "string"
 	Array bool
-	JSON  bool // made for JSON documents, or the usual type for them
+	JSON  bool   // made for JSON documents, or the usual type for them
+	Range string // for a range, the name of the type of its bounds
 }
 
 // Column is a column of a table or of a result.

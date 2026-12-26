@@ -208,7 +208,11 @@ func vet(t *testing.T, files map[string][]byte) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("go", "vet", "./...")
+	command := "vet"
+	if files["../use/use_test.go"] != nil {
+		command = "test" // vets too
+	}
+	cmd := exec.Command("go", command, "./...")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -247,7 +251,7 @@ func TestNoArrays(t *testing.T) {
 	in := input()
 	in.Catalog = &schema.Catalog{}
 	files, err := Generate(in)
-	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/json.go"] != nil || files["internal/rt/rt.go"] == nil {
+	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/json.go"] != nil || files["internal/rt/range.go"] != nil || files["pgrange/pgrange.go"] != nil || files["internal/rt/rt.go"] == nil {
 		t.Error(err, len(files))
 	}
 }
@@ -367,5 +371,62 @@ SELECT 1`,
 		name := map[string]string{"meta": "meta", "other/meta": "meta", "rt": "rt", "v2": "string", "v3": "queryQ", "go-x": "x", "meta3": "meta"}[p]
 		files["../"+p+"/x.go"] = []byte("package " + name + "\n\ntype Meta struct{ A int }\n")
 	}
+	vet(t, files)
+}
+
+// TestRanges uses ranges next to a table and a value that are called like their types.
+func TestRanges(t *testing.T) {
+	stamps := schema.Type{DB: "tstzrange", Go: "pgrange.Range[time.Time]", Range: "timestamptz"}
+	numbers := schema.Type{DB: "int4range", Go: "pgrange.Range[int32]", Range: "int4"}
+	in := input(File{Name: "q.sql", Queries: results(t, "-- name: Q :many\nSELECT 1 FROM docs WHERE a = :pgrange AND b = :b AND c = :c",
+		map[string][]schema.Column{"Q": {{Name: "a", Type: numbers}, {Name: "b", Type: numbers, NotNull: true}, {Table: "docs", Name: "c", From: "data", Type: data}}},
+		map[string]check.Value{"pgrange": {Type: numbers}, "b": {Type: numbers, Null: true},
+			"c": {Type: data, Doc: schema.GoType{Import: "example.com/app/pgrange", Package: "pgrange", Name: "Meta"}}})},
+		File{Name: "r.sql", Queries: results(t, "-- name: R :exec\nDELETE FROM ranges WHERE a = :a", nil, map[string]check.Value{"a": {Type: stamps}})})
+	in.Catalog.Tables = append(in.Catalog.Tables, table("ranges", col("a", stamps), null("b", stamps)))
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := func(name string) string { return strings.Join(strings.Fields(string(files[name])), " ") }
+	for name, want := range map[string][]string{
+		"models.go": {`"example.com/app/gen/pgrange" "time"`, "type Range struct { A pgrange.Range[time.Time] B *pgrange.Range[time.Time] }"},
+		"r_sql.go":  {`"time"`, "R(a pgrange.Range[time.Time])"},
+		"q_sql.go": {
+			"Q(pgrange pgrange.Range[int32], b *pgrange.Range[int32], c pgrange2.Meta)",
+			`rt.SetRange(s, 0, pgrange, "int4") rt.SetNullRange(s, 1, b, "int4") rt.SetJSON(s, 2, c)`,
+			`rt.ScanNullRange(&r.A, "int4"), rt.ScanRange(&r.B, "int4"), &r.C`,
+		},
+	} {
+		for _, w := range want {
+			if !strings.Contains(words(name), w) {
+				t.Errorf("no %q in %s", w, files[name])
+			}
+		}
+	}
+	if strings.Contains(words("q_sql.go"), `"time"`) {
+		t.Error("time is not needed for int4range")
+	}
+	files["../pgrange/x.go"] = []byte("package pgrange\n\ntype Meta struct{ A int }\n")
+	files["../use/use_test.go"] = []byte(`package use
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"example.com/app/gen"
+	"example.com/app/gen/pgrange"
+)
+
+func Test(t *testing.T) {
+	_ = gen.Range{A: pgrange.From(time.Now())}
+	got := fmt.Sprint(pgrange.Of("1", "2"), pgrange.From[int32](1), pgrange.Until[int64](2), pgrange.Empty[int32](),
+		pgrange.New(pgrange.Excluding("1"), pgrange.Including("2")), pgrange.New(pgrange.Unbounded[int32](), pgrange.Excluding[int32](1)))
+	if got != "[1,2) [1,) (,2) empty (1,2] (,1)" {
+		t.Error(got)
+	}
+}
+`)
 	vet(t, files)
 }

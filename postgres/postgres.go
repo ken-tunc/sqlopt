@@ -189,6 +189,12 @@ var goTypes = map[string]string{
 	"bytea": "[]byte", "json": "[]byte", "jsonb": "[]byte",
 }
 
+// rangeTypes are the ranges of pg_catalog, with the type of their bounds.
+var rangeTypes = map[string]string{
+	"tstzrange": "timestamptz", "tsrange": "timestamp", "daterange": "date",
+	"int4range": "int4", "int8range": "int8", "numrange": "numeric",
+}
+
 type pgType struct {
 	OID           uint32
 	Name, Full    string
@@ -262,12 +268,15 @@ func (s *session) loadTypes(ctx context.Context) error {
 			out.Go, out.Enum = "string", t.Name
 		case t.Element != 0:
 			e := resolve(byOID[t.Element])
-			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" && !e.Array {
+			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" && !e.Array && e.Range == "" {
 				out.Go, out.Enum, out.Array = e.Go, e.Enum, true
 			}
 		case t.BuiltIn:
 			out.Go = goTypes[t.Name]
 			out.JSON = t.Name == "json" || t.Name == "jsonb"
+			if out.Range = rangeTypes[t.Name]; out.Range != "" {
+				out.Go = "pgrange.Range[" + goTypes[out.Range] + "]"
+			}
 		}
 		return out
 	}
