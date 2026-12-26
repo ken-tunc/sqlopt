@@ -384,8 +384,8 @@ func isBool(typ string) bool {
 // isTruth reports whether an expression can only be 0, 1 or NULL. It knows the
 // usual ways to write that. When in doubt, it says no.
 func (c *compiler) isTruth(s span) bool {
-	items, _ := c.splitBool(s.lo, s.hi)
-	return !slices.ContainsFunc(items, func(it boolItem) bool { return !c.isTest(it.span) })
+	_, op := c.splitBool(s.lo, s.hi)
+	return op != "" || c.isTest(s) // AND and OR give 0 or 1 for any numbers
 }
 
 // isTest does the same for an expression without AND and OR around it.
@@ -404,10 +404,21 @@ func (c *compiler) isTest(s span) bool {
 	found := false
 	for i := range c.top(s.lo, s.hi) {
 		switch kw := c.keyword(i); kw {
-		case "case", "isnull", "notnull": // CASE WHEN a = b THEN 2 END, a ISNULL + 1
+		case "case": // CASE WHEN a = b THEN 2 END
 			return false
+		case "isnull", "notnull": // a ISNULL + 1
+			if i != s.hi-1 {
+				return false
+			}
+			found = true
 		case "not": // 1 + NOT a = b, a NOT NULL + 1
-			if !c.word(i-1, "is") && !c.word(i+1, "in") && !c.word(i+1, "like") && !c.word(i+1, "between") {
+			if c.toks[i-1].kind == tOp { // 1 + NOT glob(a, b)
+				return false
+			}
+			if i+2 == s.hi { // a NOT NULL, a IS NOT b
+				return true
+			}
+			if !c.word(i-1, "is") && !c.word(i+1, "in") && !c.word(i+1, "like") && !c.word(i+1, "glob") && !c.word(i+1, "between") {
 				return false
 			}
 		case "in": // a IN (1) + 1
@@ -417,7 +428,7 @@ func (c *compiler) isTest(s span) bool {
 			found = true
 		case "is", "between":
 			found = true
-		case "like": // else a column or a function
+		case "like", "glob": // else a column or a function
 			found = found || i > s.lo && c.toks[i-1].kind != tOp
 		default: // the sign of a number can be part of the operator, as in a=-1
 			op := strings.TrimRight(c.toks[i].text, "+-~")

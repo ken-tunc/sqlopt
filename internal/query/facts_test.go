@@ -385,14 +385,15 @@ func TestTruth(t *testing.T) {
 	for sql, want := range map[string]bool{
 		":a": true, "TRUE": true, "false": true, "NOT a": true, "NOT a + 1": true, "EXISTS (SELECT 1)": true,
 		"a = 1": true, "a == 1": true, "a=-1": true, "a <> b + 1": true, "(a = 1)": true, "((:a))": true,
-		"a IS NULL": true, "a IS NOT NULL": true, "a IS b": true, "a BETWEEN 1 AND 2": true, "a NOT BETWEEN 1 AND 2": true,
+		"a IS NULL": true, "a IS NOT NULL": true, "a IS b": true, "a IS NOT b + 1": true, "a BETWEEN 1 AND 2": true, "a NOT BETWEEN 1 AND 2": true,
 		"a IN (1)": true, "a NOT IN (1, 2)": true, "a LIKE b": true, "a NOT LIKE b": true,
-		"a = 1 AND b IN (1) OR NOT c": true, "CAST(a = 1 AS bool)": true, "a = like": true,
+		"a GLOB b": true, "a NOT GLOB b": true, "a ISNULL": true, "a NOTNULL": true, "a NOT NULL": true, "a + 1 NOT NULL": true,
+		"a = 1 AND b IN (1) OR NOT c": true, "a AND b": true, "a OR b + 1": true, "CAST(a = 1 AS bool)": true, "a = like": true,
 		"a": false, "1": false, "a + 1": false, "count(*)": false, "-TRUE": false, "1 + TRUE": false, ":a + 1": false,
-		"(a = 1) + 1": false, "(a)": false, "(SELECT a = 1)": false, "(a) = 1 AND (b)": false, "a = 1 AND b": false, "a OR b = 1": false,
+		"(a = 1) + 1": false, "(a)": false, "(SELECT a = 1)": false, "(a AND b) + 1": false,
 		"1 + NOT a = b": false, "1 + EXISTS (SELECT 1)": false, "CAST(a AS bool)": false, "a = b IN (1) + 1": false,
 		"a = b ISNULL + 1": false, "a = b NOTNULL + 1": false, "a = b NOT NULL + 1": false,
-		"like": false, "like(a, b) + 1": false, "1 + like(a, b)": false, "match": false, "1 + match": false,
+		"like": false, "like(a, b) + 1": false, "1 + like(a, b)": false, "glob": false, "1 + glob(a, b)": false, "1 + NOT glob(a, b)": false, "1 + NOT a": false, "match": false, "1 + match": false,
 		"CASE WHEN a = 1 THEN 2 END": false, "CASE a WHEN 1 THEN 2 END = 2": false,
 	} {
 		got := must(t, "SELECT CAST("+sql+" AS BOOLEAN(1)) FROM t").ResultTypes(1)[0] != ""
