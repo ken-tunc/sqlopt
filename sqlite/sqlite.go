@@ -238,6 +238,13 @@ func (s *session) load(ddl string) error {
 			return fmt.Errorf("%s %s: %w", t[1], t[0], err)
 		}
 	}
+	for _, t := range tables {
+		if t[1] == "view" {
+			if err := s.readersOf(t[0], tables); err != nil {
+				return err
+			}
+		}
+	}
 	for _, t := range s.cat.Tables {
 		for _, fk := range t.ForeignKeys {
 			for i := range fk.Refs { // REFERENCES docs means its primary key
@@ -311,9 +318,35 @@ func (s *session) loadTable(original string, view bool) error {
 	return nil
 }
 
+// readersOf adds a view to what the other views read. SQLite does not name every
+// view behind another one, but those that read this one break without it.
+func (s *session) readersOf(view string, tables [][]string) error {
+	if err := s.conn.Exec("SAVEPOINT sqlopt; DROP VIEW " + quote(view)); err != nil {
+		return err
+	}
+	name := strings.ToLower(view)
+	for _, other := range tables {
+		t := s.cat.Table(strings.ToLower(other[0]))
+		if t.Name == name || slices.Contains(t.Reads, name) {
+			continue
+		}
+		st, _, err := s.prepare("SELECT * FROM " + quote(other[0]))
+		if err != nil {
+			t.Reads = append(t.Reads, name)
+			slices.Sort(t.Reads)
+		} else if err := st.Close(); err != nil {
+			return err
+		}
+	}
+	return s.conn.Exec("ROLLBACK TO sqlopt; RELEASE sqlopt")
+}
+
+// quote writes a name so that SQLite reads it as one.
+func quote(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
+
 // behind finds the tables and views behind a view.
 func (s *session) behind(name string) (out []string, err error) {
-	st, used, err := s.prepare(`SELECT * FROM "` + strings.ReplaceAll(name, `"`, `""`) + `"`)
+	st, used, err := s.prepare("SELECT * FROM " + quote(name))
 	if err != nil {
 		return nil, err
 	}

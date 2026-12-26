@@ -133,8 +133,13 @@ func (c *compiler) fromSubquery(table string) bool {
 		for _, cl := range c.clauses(a.lo, a.hi) {
 			if cl.kw == "" || cl.kw == "with" {
 				for i := range c.top(cl.body, cl.hi) {
-					if c.keyword(i) == "values" && reads(i+1) {
-						return true
+					if c.keyword(i) != "values" {
+						continue
+					}
+					for _, row := range c.splitComma(i+1, cl.hi) {
+						if reads(row.lo) {
+							return true
+						}
 					}
 				}
 			}
@@ -178,6 +183,10 @@ func (c *compiler) aggregates(a *arm) bool {
 	return found
 }
 
+// afterItems are the keywords that can follow a select list. None of them can be
+// the name of a window without quotes.
+var afterItems = set("from", "where", "group", "having", "order", "limit", "union", "intersect", "except")
+
 // aggregate reports whether an aggregate function of a starts at token i.
 func (c *compiler) aggregate(i int, a *arm) bool {
 	if !aggregates[c.toks[i].id] || !c.punct(i+1, "(") {
@@ -187,7 +196,7 @@ func (c *compiler) aggregate(i int, a *arm) bool {
 	if c.word(end, "filter") && c.punct(end+1, "(") { // else an alias
 		end = c.match[end+1] + 1
 	}
-	if c.word(end, "over") && (c.punct(end+1, "(") || c.id(end+1) != "" && !c.word(end+1, "from")) { // else an alias
+	if c.word(end, "over") && (c.punct(end+1, "(") || c.id(end+1) != "" && !afterItems[c.keyword(end+1)]) { // else an alias
 		return false
 	}
 	if c.armOf(i) == a {

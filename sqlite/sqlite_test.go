@@ -319,7 +319,9 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		{"SELECT u.id, CAST(max(u.docs) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.name FROM users u LIMIT 1) AS name", "-> name string"},
 		{"SELECT z.column1 AS name FROM (VALUES ((SELECT u.name FROM users u))) z", "-> name string"},
+		{"SELECT z.column1 AS name FROM (VALUES ('x'), ((SELECT u.name FROM users u))) z", "-> name string"},
 		{"SELECT u.id, count(*) over FROM users u", "-> id int64 over int64!"},
+		{"SELECT u.id, CAST((SELECT max(u.docs) over LIMIT 1) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.id FROM users u) AS id, count(*) filter", "-> id int64 filter int64!"},
 		{"SELECT u.id, (SELECT v.docs FROM users v LIMIT 1) AS name, d.id AS doc FROM users u LEFT JOIN docs d ON d.id = u.docs AND d.org = :org", "int64 -> id int64 name int64 doc int64"},
 		// Writes.
@@ -352,7 +354,18 @@ func TestViews(t *testing.T) {
 	s := open(t, `CREATE TABLE docs (id INTEGER PRIMARY KEY, org int NOT NULL);
 CREATE VIEW recent AS SELECT id, org FROM docs;
 CREATE VIEW newest AS SELECT id, org FROM recent;
-CREATE VIEW named AS WITH w AS (SELECT id, org FROM docs) SELECT id, org FROM w;`)
+CREATE VIEW named AS WITH w AS (SELECT id, org FROM docs) SELECT id, org FROM w;
+CREATE VIEW "Übrig" AS SELECT count(*) AS n FROM named;
+CREATE VIEW total AS SELECT n FROM "Übrig";`)
+	for view, want := range map[string]string{"recent": "[docs]", "newest": "[docs recent]", "named": "[docs]", "übrig": "[docs named]", "total": "[docs named übrig]"} {
+		if got := fmt.Sprint(s.cat.Table(view).Reads); got != want {
+			t.Errorf("%s reads %s, want %s", view, got, want)
+		}
+	}
+	// SQLite reports only docs, but the listed view is read all the same.
+	if _, err := read(s, "SELECT CAST(t.n AS INTEGER) AS n FROM total t", map[string]string{"named": "org"}); err == nil || !strings.Contains(err.Error(), "total shows rows of named") {
+		t.Errorf("a listed view behind another view was overlooked: %v", err)
+	}
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT n.id FROM newest n WHERE n.org = :org", ""},
 		{"SELECT count(*) AS n FROM newest n JOIN recent ON TRUE WHERE n.org = :org", "recent shows rows of docs"},

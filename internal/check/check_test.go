@@ -402,3 +402,16 @@ func TestInfer(t *testing.T) {
 		}
 	}
 }
+
+// TestShadowedView checks who decides which views a query reads: the database,
+// and for one like SQLite, which can miss a view, the text as well.
+func TestShadowedView(t *testing.T) {
+	const sql = "WITH recent AS (SELECT id FROM users) SELECT id FROM recent"
+	f := fake{columns: id, tables: []string{"users"}}
+	if _, err := run(t, &f, "many", sql); err != nil {
+		t.Error(err)
+	}
+	if _, err := run(t, &untyped{f}, "many", sql); err == nil || !strings.Contains(err.Error(), "recent shows rows of docs") {
+		t.Errorf("a view in the text was overlooked: %v", err)
+	}
+}
