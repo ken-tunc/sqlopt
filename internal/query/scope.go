@@ -222,8 +222,14 @@ func (c *compiler) clauses(lo, hi int) []clause {
 				start(i, 2)
 			}
 		case kw == "on":
-			if c.word(i+1, "conflict") && (c.punct(i+2, "(") || c.word(i+2, "on") || c.word(i+2, "do")) { // else a column
-				start(i, 1)
+			if c.word(i+1, "conflict") {
+				next := i + 2
+				if c.punct(next, "(") {
+					next = c.match[next] + 1
+				}
+				if c.word(next, "on") || c.word(next, "do") || c.word(next, "where") { // else a column or a function
+					start(i, 1)
+				}
 			}
 		case kw == "window":
 			if c.word(i+2, "as") { // else an alias

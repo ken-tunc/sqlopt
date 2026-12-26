@@ -91,6 +91,9 @@ func (c *compiler) overlooked(listed func(name string) bool) error {
 		}
 		name, end := c.dotted(i)
 		column := end > i+1 && slices.ContainsFunc(c.arms, func(a *arm) bool { // IS DISTINCT FROM d.docs
+			if a.target != "" && (c.id(i) == a.as || c.word(i, "excluded")) { // DO UPDATE reads these
+				return true
+			}
 			return slices.ContainsFunc(a.refs, func(r *tableRef) bool { return r.alias == c.id(i) })
 		})
 		if listed(name) && !column {
