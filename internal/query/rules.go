@@ -110,8 +110,8 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 				if a.group.hi != 0 { // GROUP BY 1, GROUP BY k: there are many ways to group by the value
 					return c.fail(a.group.lo, "GROUP BY cannot be next to a subquery with markers on OR conditions in the select list: it could group by that value, and without a marker more rows could appear; group in a subquery in FROM")
 				}
-				if i := c.reused(a, at, true, has); i != 0 {
-					return c.fail(i, reusedMsg)
+				if err := c.reused(a, at, true, has); err != nil {
+					return err
 				}
 				continue
 			}
@@ -127,8 +127,8 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 				for i := cl.body; i < cl.hi; i++ {
 					if names[functionName(c.id(i))] && c.calls(i, has) && c.belongs(i, a) && (!windows || c.windowed(i)) {
 						if shown && cl.kw == "select" { // fine, unless something else reads the value
-							if j := c.reused(a, i, false, has); j != 0 {
-								return c.fail(j, reusedMsg)
+							if err := c.reused(a, i, false, has); err != nil {
+								return err
 							}
 							continue
 						}
@@ -149,11 +149,13 @@ func functionName(id string) string {
 
 const reusedMsg = "this reads a value of the result that is computed from rows that markers on OR conditions decide on, and can decide which rows appear; without a marker more rows could; if this is a column, write its table before it"
 
-// reused returns the token that makes the value at token at decide about rows,
-// although the value belongs to the result of the query itself, or 0. at is in
+const conflictMsg = "a value that is computed from rows that markers on OR conditions decide on can decide here which row the statement conflicts with; without a marker it could change or return another row; write the columns after INTO, and ON CONFLICT (...) with other columns"
+
+// reused fails if something makes the value at token at decide about rows,
+// although the value belongs to the result of the query itself. at is in
 // a select list or a VALUES list of a. single tells that a subquery gives the
 // value; else an aggregate function does, which only HAVING can read again.
-func (c *compiler) reused(a *arm, at int, single bool, has func(table, column string) bool) int {
+func (c *compiler) reused(a *arm, at int, single bool, has func(table, column string) bool) error {
 	cl := c.clauseAt(a, at)
 	for i := range c.top(cl.body, at) {
 		if c.keyword(i) == "values" && c.punct(i+1, "(") { // else a column
@@ -161,8 +163,11 @@ func (c *compiler) reused(a *arm, at int, single bool, has func(table, column st
 			return c.excluded(a, len(c.splitComma(rows[len(rows)-1].lo+1, at))-1)
 		}
 	}
+	if cl.kw == "set" && a.skips != 0 { // UPDATE OR IGNORE t SET n = (...)
+		return c.fail(a.skips, conflictMsg)
+	}
 	if cl.kw != "select" {
-		return 0
+		return nil
 	}
 	before := c.splitComma(cl.body, at)
 	k := len(before) - 1
@@ -183,22 +188,27 @@ func (c *compiler) reused(a *arm, at int, single bool, has func(table, column st
 	}
 	for _, s := range named {
 		for i := s.lo; i < s.hi; i++ {
-			if alias == "" || c.id(i) != alias || c.read[i] || !c.startsOperand(i) || c.punct(i+1, ".") || c.punct(i+1, "(") {
+			if alias == "" || c.id(i) != alias || c.read[i] || !c.startsOperand(i) && !c.word(i-1, "all") || c.punct(i+1, ".") || c.punct(i+1, "(") {
 				continue
 			}
 			if table, _ := c.column(i, i+1, has); table == "" { // else a column, which comes first
-				return i
+				return c.fail(i, reusedMsg)
 			}
 		}
 	}
 	return c.excluded(a, k)
 }
 
-// excluded returns the token where the WHERE of a DO UPDATE reads column k of
-// the rows that a gives to an INSERT, or 0. k is negative if it is not known.
-func (c *compiler) excluded(a *arm, k int) int {
+// excluded fails if column k of the rows that a gives to an INSERT decides with
+// which row they conflict, or if the WHERE of a DO UPDATE reads it. k is negative
+// if it is not known.
+func (c *compiler) excluded(a *arm, k int) error {
 	for a.parent != nil && c.placeOf(a.parent, a.stmt) == inSide { // INSERT INTO t (SELECT ...)
 		a = a.parent
+	}
+	reads := func(column string) bool {
+		n := slices.Index(a.columns, column)
+		return k < 0 || n < 0 || n == k
 	}
 	for _, b := range c.arms {
 		if b.stmt != a.stmt {
@@ -209,13 +219,40 @@ func (c *compiler) excluded(a *arm, k int) int {
 				if c.id(i) != "excluded" {
 					continue
 				}
-				if n := slices.Index(a.columns, c.id(i+2)); k < 0 || n < 0 || n == k {
-					return i
+				if reads(c.id(i + 2)) {
+					return c.fail(i, reusedMsg)
+				}
+			}
+		}
+		if b.skips != 0 { // any key can be the one
+			return c.fail(b.skips, conflictMsg)
+		}
+		for _, s := range b.conflicts {
+			if b.target == "" { // the ON of a join
+				continue
+			}
+			if !c.word(s.lo, "conflict") { // the WHERE of the target, which has other words too
+				for i := s.lo; i < s.hi; i++ {
+					if slices.Index(a.columns, c.id(i)) == k {
+						return c.fail(i, conflictMsg)
+					}
+				}
+				continue
+			}
+			if !c.punct(s.lo+1, "(") { // the same, or ON CONSTRAINT
+				return c.fail(s.lo, conflictMsg)
+			}
+			for i := s.lo + 2; i < c.match[s.lo+1]; i++ {
+				if c.id(i) == "" || c.punct(i+1, "(") || c.word(i, "collate") || c.word(i-1, "collate") {
+					continue
+				}
+				if reads(c.id(i)) {
+					return c.fail(i, conflictMsg)
 				}
 			}
 		}
 	}
-	return 0
+	return nil
 }
 
 // calls reports whether the name at i is that of a function, or could be:

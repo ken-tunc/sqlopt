@@ -85,6 +85,9 @@ Details that are easy to miss:
   - No other part of the query may read such a value again: not the WHERE of a DO UPDATE
     through `excluded`, and in SQLite, where these know the names of the select list, not
     WHERE, ON, HAVING or the arguments of a function in FROM.
+  - Such a value cannot decide which row a write conflicts with: not in a column of
+    `ON CONFLICT (...)`, and not with `ON CONFLICT` without columns, `OR IGNORE` or
+    `OR REPLACE`, where any key can be the one.
   - A SELECT with such a subquery in its select list cannot have a GROUP BY, which could
     refer to the value by its name or position. Group in a derived table instead.
   - For "the latest visible document of each folder", use `DISTINCT ON` or a subquery

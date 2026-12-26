@@ -38,6 +38,7 @@ type arm struct {
 	conflicts []span // from ON CONFLICT to the next clause, and the WHERE of its target
 	condition bool   // inside one of the conds of an arm around it
 	replace   bool   // INSERT or UPDATE OR REPLACE
+	skips     int    // the word IGNORE or REPLACE after INSERT OR or UPDATE OR, or 0
 	as        string // alias of the INSERT target
 	updates   []span // WHERE of every DO UPDATE, empty when absent
 }
@@ -64,6 +65,15 @@ func (c *compiler) insertTarget(lo, hi int) (name, alias string) {
 		}
 	}
 	return "", ""
+}
+
+// skips returns the word after the OR at token i if it lets a statement go on
+// after a conflict with another row, or 0.
+func (c *compiler) skips(i int) int {
+	if c.word(i, "or") && (c.word(i+1, "ignore") || c.word(i+1, "replace")) {
+		return i + 1
+	}
+	return 0
 }
 
 type clause struct {
@@ -308,6 +318,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			a.kind = cl.kw
 			a.target, a.as = c.insertTarget(cl.body, cl.hi)
 			a.replace = c.word(cl.body+1, "replace")
+			a.skips = c.skips(cl.body)
 			for i := cl.body; i < cl.hi && !c.word(i, "values") && !c.isStatement(i); i++ {
 				if c.punct(i, "(") {
 					for _, it := range c.splitComma(i+1, c.match[i]) {
@@ -322,6 +333,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			at := cl.body
 			if c.word(at, "or") { // UPDATE OR IGNORE t
 				a.replace = c.word(at+1, "replace")
+				a.skips = c.skips(at)
 				at += 2
 			}
 			if _, err := c.relation(at, cl.hi, a, at); err != nil {
