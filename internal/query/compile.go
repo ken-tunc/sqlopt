@@ -80,6 +80,13 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 		if kw := c.keyword(i); kw == "table" || kw == "merge" {
 			return nil, c.fail(i, "%s is not supported", strings.ToUpper(t.text))
 		}
+		// What these words mean depends on the next word, which would be another
+		// one after a cut.
+		if t.text == "." || t.is("as") || t.is("distinct") {
+			if i+1 == len(c.toks) || c.punct(i+1, ",") || c.punct(i+1, ")") {
+				return nil, c.fail(i, "something is missing after %q", t.text)
+			}
+		}
 		if t.kind == tParam {
 			if _, ok := c.index[t.id]; !ok {
 				c.index[t.id] = len(c.names)

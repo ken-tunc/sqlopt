@@ -82,9 +82,7 @@ var (
 )
 
 // glue reports whether a word may follow t directly.
-func glue(t token) bool {
-	return t.kind == tOp || t.kind == tPunct && t.text != ")" && t.text != "]"
-}
+func glue(t token) bool { return t.text == "." || t.text == "(" || t.text == "[" }
 
 func isIdentStart(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
@@ -110,7 +108,7 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 		}
 		q := &qs[len(qs)-1]
 		if kind == tWord && gap == "" && !glue(q.toks[len(q.toks)-1]) {
-			gap = " " // "(1)WHERE": the parenthesis may be cut out
+			gap = " " // "(1)WHERE", "+WHERE": what is before may be cut out
 		}
 		q.toks = append(q.toks, token{kind, src[i:end], id, gap, line, pend})
 		line += strings.Count(src[i:end], "\n")
