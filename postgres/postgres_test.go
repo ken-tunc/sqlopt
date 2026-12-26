@@ -142,7 +142,8 @@ func TestDescribe(t *testing.T) {
 // TestDomains plans statements whose values are domains that forbid NULL.
 func TestDomains(t *testing.T) {
 	s := open(t, `CREATE DOMAIN email AS text NOT NULL; CREATE DOMAIN work AS email CHECK (VALUE IS NOT NULL);
-CREATE DOMAIN ints AS int[]; CREATE TABLE a (id int, mail email, job work, lists ints[]);`)
+CREATE DOMAIN ints AS int[]; CREATE DOMAIN small AS int; CREATE TABLE a (id int, mail email, job work, lists ints[], n small);
+CREATE FUNCTION pick(anyelement, anyelement) RETURNS anyelement LANGUAGE sql AS 'SELECT coalesce($1, $2)';`)
 	d, err := s.Describe(ctx, "INSERT INTO a (id, mail, job) VALUES ($1, $2, $3)")
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +153,10 @@ CREATE DOMAIN ints AS int[]; CREATE TABLE a (id int, mail email, job work, lists
 	}
 	if _, err := s.Describe(ctx, "INSERT INTO a (mail) VALUES ($1) ON CONFLICT (id) DO NOTHING"); err == nil || !strings.Contains(err.Error(), "no unique or exclusion constraint") {
 		t.Error(err)
+	}
+	// Both arguments must have the same type, and int is not small.
+	if d, err := s.Describe(ctx, "SELECT id FROM a WHERE n = pick(n, $1)"); err != nil || d.Params[0].DB != "small" {
+		t.Errorf("%+v %v", d, err)
 	}
 	if c := s.cat.Column("a", "lists"); c.Type.Go != "" {
 		t.Errorf("an array of arrays is not supported, got %+v", c)
@@ -176,10 +181,16 @@ func TestSearchPath(t *testing.T) {
 func TestPartitions(t *testing.T) {
 	s := open(t, `CREATE TABLE ev (org int NOT NULL, id int) PARTITION BY LIST (org);
 CREATE TABLE ev_1 PARTITION OF ev FOR VALUES IN (1);
-CREATE TABLE base (id int); CREATE TABLE child (org int NOT NULL) INHERITS (base);`)
+CREATE TABLE base (id int); CREATE TABLE child (org int NOT NULL) INHERITS (base);
+CREATE TABLE sibling (x int) INHERITS (base); CREATE VIEW siblings AS SELECT id FROM sibling; CREATE VIEW bases AS SELECT id FROM base;
+CREATE TABLE tag (k int); CREATE TABLE mixed () INHERITS (base, tag);`)
 	for _, c := range []struct{ sql, table, want string }{
 		{"SELECT id FROM ev_1", "ev", "ev_1 shows rows of ev,"},
 		{"SELECT id FROM base", "child", "base shows rows of child,"},
+		{"SELECT id FROM bases", "child", "bases shows rows of child,"},
+		{"SELECT id FROM base", "tag", "base shows rows of tag,"}, // those of mixed
+		{"SELECT id FROM sibling", "child", ""},
+		{"SELECT id FROM siblings", "child", ""},
 		{"SELECT id FROM ev WHERE org = :org", "ev", ""},
 	} {
 		_, err := read(t, s, c.sql, map[string]string{c.table: "org"})

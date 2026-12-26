@@ -100,7 +100,10 @@ func (s *session) Describe(ctx context.Context, sql string) (*check.Desc, error)
 			return nil, err
 		}
 		if _, err := s.conn.PgConn().Prepare(ctx, name, sql, plain); err != nil {
-			return nil, err
+			// f(anyelement, anyelement) insists on the domain. Then NULL has to do.
+			if _, err := s.conn.PgConn().Prepare(ctx, name, sql, nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 	args := ""
@@ -325,7 +328,9 @@ func (s *session) loadTables(ctx context.Context) error {
 }
 
 // loadViews finds the tables behind every view, and the partitions and
-// inheriting tables that share rows with a table.
+// inheriting tables that share rows with a table. Reading a table shows the rows
+// of those below it, which are also rows of everything above those. Two
+// partitions of one table share nothing.
 func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
 	type read struct {
 		View  uint32
@@ -335,9 +340,12 @@ func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
 			SELECT DISTINCT r.ev_class AS view, d.refobjid AS rel FROM pg_rewrite r
 			JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
 			WHERE d.refobjid <> r.ev_class
-			UNION SELECT inhrelid, inhparent FROM pg_inherits UNION SELECT inhparent, inhrelid FROM pg_inherits
+		), named AS (
+			SELECT oid AS view, oid AS rel FROM pg_class UNION SELECT n.view, d.rel FROM named n JOIN direct d ON d.view = n.rel
+		), below AS (
+			SELECT * FROM named UNION SELECT b.view, i.inhrelid FROM below b JOIN pg_inherits i ON i.inhparent = b.rel
 		), every AS (
-			SELECT * FROM direct UNION SELECT e.view, d.rel FROM every e JOIN direct d ON d.view = e.rel
+			SELECT * FROM below UNION SELECT e.view, i.inhparent FROM every e JOIN pg_inherits i ON i.inhrelid = e.rel
 		)
 		SELECT e.view, c.relname::text AS "table" FROM every e JOIN pg_class c ON c.oid = e.rel WHERE e.rel <> e.view ORDER BY 1, 2`, pgx.RowToStructByName[read])
 	for _, r := range reads {
