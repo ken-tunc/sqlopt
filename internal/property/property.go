@@ -54,12 +54,11 @@ func shape(r *rand.Rand, q *rt.Query) (on []bool, order []rt.Pick) {
 	return on, order
 }
 
-// execute renders and runs a query.
-func (d DB) execute(t *testing.T, q *rt.Query, on []bool, order []rt.Pick, values map[string]any) [][]string {
-	t.Helper()
+// try renders and runs a query.
+func (d DB) try(q *rt.Query, on []bool, order []rt.Pick, values map[string]any) ([][]string, error) {
 	sql, params, err := rt.Render(q, on, order)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var args []any
 	for _, p := range params {
@@ -67,9 +66,28 @@ func (d DB) execute(t *testing.T, q *rt.Query, on []bool, order []rt.Pick, value
 	}
 	out, err := d.Run(sql, args)
 	if err != nil {
-		t.Fatalf("%v\n%s", err, sql)
+		return nil, fmt.Errorf("%w\n%s", err, sql)
+	}
+	return out, nil
+}
+
+// execute is the same for a query that must not fail.
+func (d DB) execute(t *testing.T, q *rt.Query, on []bool, order []rt.Pick, values map[string]any) [][]string {
+	t.Helper()
+	out, err := d.try(q, on, order, values)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return out
+}
+
+// parallel runs a test at the same time as others, but not with -short: the
+// mutation tester already runs several copies of the tests, and each database
+// takes memory or connections.
+func parallel(t *testing.T) {
+	if !testing.Short() {
+		t.Parallel()
+	}
 }
 
 // ---- conditions, compared with Go ----
@@ -80,14 +98,15 @@ type row struct {
 	n       int
 }
 
-// flags holds every combination of three booleans and n = 0..3.
+// flags holds every combination of three booleans and n = 0..3. The columns that
+// are called like keywords have the value of n too.
 func flags() (rows []row, ddl string) {
-	ddl = "CREATE TABLE t (id int PRIMARY KEY, a bool NOT NULL, b bool NOT NULL, c bool NOT NULL, n int NOT NULL);\n" +
+	ddl = "CREATE TABLE t (id int PRIMARY KEY, a bool NOT NULL, b bool NOT NULL, c bool NOT NULL, n int NOT NULL, \"end\" int, \"offset\" int, \"set\" int, \"values\" int);\n" +
 		"CREATE TABLE u (n int NOT NULL, k bool NOT NULL);\nINSERT INTO u VALUES (0, TRUE), (1, FALSE), (2, TRUE);\n"
 	for i := range 32 {
 		r := row{i + 1, i&1 != 0, i&2 != 0, i&4 != 0, i >> 3}
 		rows = append(rows, r)
-		ddl += fmt.Sprintf("INSERT INTO t VALUES (%d, %t, %t, %t, %d);\n", r.id, r.a, r.b, r.c, r.n)
+		ddl += fmt.Sprintf("INSERT INTO t VALUES (%d, %t, %t, %t, %d, %[5]d, %[5]d, %[5]d, %[5]d);\n", r.id, r.a, r.b, r.c, r.n)
 	}
 	return rows, ddl
 }
@@ -119,10 +138,27 @@ var atoms = []cond{
 	{text: "EXISTS (SELECT 1 FROM u WHERE u.n = t.n AND u.k)", eval: func(r row) bool { return r.n == 0 || r.n == 2 }},
 	{text: "t.n = :one -- AND ' (", eval: func(r row) bool { return r.n == 1 }},
 	{text: "t.n < :two", eval: func(r row) bool { return r.n < 2 }},
+	{text: "t.a IS DISTINCT FROM t.b", eval: func(r row) bool { return r.a != r.b }},
+	{text: "\"end\" = 1", eval: func(r row) bool { return r.n == 1 }},
+	{text: "\"offset\" BETWEEN 1 AND \"values\"", eval: func(r row) bool { return r.n >= 1 }},
+	{text: "2 = \"set\"", eval: func(r row) bool { return r.n == 2 }},
 }
 
-// dollar is for databases with $$text$$.
-var dollar = cond{text: "$$ OR $$ = ' OR '", eval: func(row) bool { return true }}
+// onlyPostgres and onlyLite are conditions that the other one cannot read.
+var (
+	onlyPostgres = []cond{
+		{text: "$$ OR $$ = ' OR '", eval: func(row) bool { return true }},
+		{text: "set = 1", eval: func(r row) bool { return r.n == 1 }},
+		{text: "1 <= values", eval: func(r row) bool { return r.n >= 1 }},
+		{text: "t.end = t.offset", eval: func(row) bool { return true }},
+	}
+	onlyLite = []cond{
+		{text: "end = 1", eval: func(r row) bool { return r.n == 1 }},
+		{text: "2 > offset", eval: func(r row) bool { return r.n < 2 }},
+		{text: "CASE WHEN end = 1 THEN t.a ELSE offset = 0 END", eval: func(r row) bool { return r.n == 1 && r.a || r.n == 0 }},
+		{text: "t.n BETWEEN t.n BETWEEN 0 AND 1 AND 2", eval: func(r row) bool { return r.n == 1 || r.n == 2 }},
+	}
+)
 
 type condGen struct {
 	atoms []cond
@@ -195,11 +231,12 @@ func (n *cond) holds(r row, on map[string]bool) bool {
 // Conditions runs random conditions for random selections and sort keys. Rows and
 // their order must be what a plain Go evaluation gives.
 func Conditions(t *testing.T, open func(ddl string) DB) {
+	parallel(t)
 	rows, ddl := flags()
 	d := open(ddl)
-	list := atoms
+	list := slices.Concat(atoms, onlyLite)
 	if d.Dialect.Lex().DollarQuotes {
-		list = append(slices.Clone(atoms), dollar)
+		list = slices.Concat(atoms, onlyPostgres)
 	}
 	r := rand.New(rand.NewSource(1))
 	n, accepted := 600, 0
@@ -406,6 +443,7 @@ func (g *stmtGen) sel(depth int) (sql string, names []string) {
 // is never NULL, whatever is selected. It also runs the comparison with the
 // database's own reading, and prepares every combination.
 func Statements(t *testing.T, open func(ddl string) DB) {
+	parallel(t)
 	d := open(world())
 	bare := d.Dialect.Lex().BareColumns
 	r := rand.New(rand.NewSource(2))
@@ -457,6 +495,7 @@ func Statements(t *testing.T, open func(ddl string) DB) {
 // for each of them, without a permission there is none, and forgetting a
 // permission never shows more.
 func Permissions(t *testing.T, open func(ddl string) DB) {
+	parallel(t)
 	d := open(world())
 	r := rand.New(rand.NewSource(3))
 	permissions := []string{

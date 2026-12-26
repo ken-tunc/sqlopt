@@ -2,7 +2,7 @@
 // A change that no test notices is a survivor: a missing test, or code that
 // does nothing. It uses the standard library only.
 //
-//	go run ./internal/mutate [-equivalent file] ./internal/query ...
+//	go run ./internal/mutate [-equivalent file] [-only text] ./internal/query ...
 //
 // Survivors that behave exactly like the original are listed in the file, one
 // per line, with the reason. An unlisted survivor, or a line that is no longer
@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,8 +36,9 @@ const (
 func main() {
 	listed := flag.String("equivalent", "", "file with the accepted survivors")
 	jobs := flag.Int("j", runtime.NumCPU(), "parallel test runs")
+	only := flag.String("only", "", "try only the mutants whose name contains this text")
 	flag.Parse()
-	ok, err := run(flag.Args(), *listed, *jobs)
+	ok, err := run(flag.Args(), *listed, *only, *jobs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
@@ -45,19 +47,23 @@ func main() {
 	}
 }
 
-func run(pkgs []string, listed string, jobs int) (bool, error) {
+func run(pkgs []string, listed, only string, jobs int) (bool, error) {
 	accepted, err := readList(listed)
 	if err != nil {
 		return false, err
 	}
+	maps.DeleteFunc(accepted, func(id, _ string) bool { return !strings.Contains(id, only) })
 	total, survivors, ok := 0, 0, true
 	for _, pkg := range pkgs {
-		ms, survived, err := test(pkg, jobs)
+		ms, survived, err := test(pkg, only, jobs)
 		if err != nil {
 			return false, fmt.Errorf("%s: %w", pkg, err)
 		}
-		total += len(ms)
 		for i, m := range ms {
+			if !strings.Contains(m.id, only) {
+				continue
+			}
+			total++
 			_, known := accepted[m.id]
 			if survived[i] {
 				survivors++
@@ -78,7 +84,7 @@ func run(pkgs []string, listed string, jobs int) (bool, error) {
 }
 
 // test returns the mutants of a package and which of them survived.
-func test(pkg string, jobs int) ([]mutant, []bool, error) {
+func test(pkg, only string, jobs int) ([]mutant, []bool, error) {
 	tmp, err := os.MkdirTemp("", "mutate")
 	if err != nil {
 		return nil, nil, err
@@ -138,8 +144,10 @@ func test(pkg string, jobs int) ([]mutant, []bool, error) {
 			}
 		}()
 	}
-	for i := range ms {
-		work <- i
+	for i, m := range ms {
+		if strings.Contains(m.id, only) {
+			work <- i
+		}
 	}
 	close(work)
 	wg.Wait()

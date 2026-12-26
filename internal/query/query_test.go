@@ -253,6 +253,7 @@ func TestRejects(t *testing.T) {
 		{"G3 ON of an earlier outer join, NATURAL", "SELECT 1 FROM a LEFT JOIN b NATURAL JOIN c ON b.u = a.u", "ON of every JOIN"},
 		{"G3 ON of an earlier outer join, CROSS", "SELECT 1 FROM a LEFT JOIN b CROSS JOIN c ON b.u = a.u", "ON of every JOIN"},
 		{"G3 ON of the first of three joins", "SELECT 1 FROM a LEFT JOIN b JOIN c ON b.x = c.x JOIN e ON e.x = c.x ON b.u = a.u", "ON of every JOIN"},
+		{"G7 upsert after one of another table", "WITH w AS (INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 RETURNING id) INSERT INTO t (id) SELECT id FROM w", "ON CONFLICT DO UPDATE on docs"},
 		{"G7 upsert with alias", "INSERT INTO public.docs AS d (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1", "WHERE d.org_id"},
 		{"G7 value first, other column", "SELECT 1 FROM docs d WHERE :org = d.id", "d.org_id"},
 		{"G7 value first in ON of another LEFT JOIN", "SELECT 1 FROM docs a LEFT JOIN u ON :org = a.org_id", "a.org_id"},
@@ -301,6 +302,10 @@ func TestRejects(t *testing.T) {
 		{"G8 in a CTE", "WITH w AS (DELETE FROM t RETURNING *) SELECT 1 FROM w", "UPDATE and DELETE"},
 		// names
 		{"reserved name", sql(docs, "@opt All", "AND d.x = 1"), "reserved"},
+		{"reserved name of a SET item", sql("UPDATE docs d SET x = 1,", "@opt All", "y = 2 WHERE d.org_id = :org"), "reserved"},
+		{"G3 below a SET item", sql("UPDATE docs d SET x = (SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1)),", "@opt B", "y = 2 WHERE d.org_id = :org"), "inside NOT"},
+		{"G3 below an ORDER BY item", sql(docs, "ORDER BY (SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1)),", "@sort B", "d.x"), "inside NOT"},
+		{"G3 below a sort key", sql(docs, "ORDER BY", "@sort B", "(SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1))"), "inside NOT"},
 		{"reserved name One", sql(docs, "@opt One", "AND d.x = 1"), "reserved"},
 		{"reserved name Exec", sql(docs, "@opt Exec", "AND d.x = 1"), "reserved"},
 		{"reserved name OrderBy", sql(docs, "@opt OrderBy", "AND d.x = 1"), "reserved"},
@@ -411,6 +416,8 @@ func TestAccepts(t *testing.T) {
 		sql("SELECT 1 FROM t WHERE t.x", "@opt A", "AND t.a::text IN (SELECT 1 FROM u WHERE", "@opt B", "u.b)"),
 		sql("SELECT DISTINCT ON (t.a) 1 FROM t ORDER BY", "@opt A", "t.a"),
 		"INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = :org AND docs.x = 1",
+		sql("SELECT 1 FROM docs d WHERE", "@opt A", "d.x = 1 AND d.org_id = :org"),
+		sql("INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE", "@opt A", "docs.x = 1 AND docs.org_id = :org"),
 		"SELECT 1 FROM docs a RIGHT JOIN t ON true WHERE a.org_id = :org",
 		sql("SELECT 1 FROM t", "@opt D", "JOIN docs d ON d.org_id = :org AND d.id = t.id"),
 		sql("SELECT 1 FROM docs a WHERE a.org_id = :org AND a.id IN (SELECT b.id FROM docs b WHERE b.org_id = a.org_id", "@opt X", "AND b.x = 1)"),
@@ -784,6 +791,16 @@ func TestDialects(t *testing.T) {
 		_, err := Parse("q.sql", src+c.sql, c.o)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: want %q, got %v", c.sql, c.want, err)
+		}
+	}
+}
+
+// TestBeforeHeader has every kind of token where no query has started.
+func TestBeforeHeader(t *testing.T) {
+	for _, s := range []string{"SELECT", "'a'", `"a"`, "`a`", "[a]", "$$a$$", "1", ":a", "::", "(", "+"} {
+		_, err := Parse("q.sql", s+"\n-- name: Q :many\nSELECT 1", Options{Lex: LexOptions{DollarQuotes: s[0] == '$', Backticks: true, Brackets: true}})
+		if err == nil || !strings.Contains(err.Error(), "SQL before the first") {
+			t.Errorf("%s: %v", s, err)
 		}
 	}
 }

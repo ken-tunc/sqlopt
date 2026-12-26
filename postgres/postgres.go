@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -217,8 +218,11 @@ type pgType struct {
 	BuiltIn       bool
 }
 
+// restrict matches the commands for psql that pg_dump writes around a schema.
+var restrict = regexp.MustCompile(`(?m)^\\(un)?restrict [0-9A-Za-z]+\r?$`)
+
 func (s *session) load(ctx context.Context, ddl string) error {
-	if _, err := s.conn.Exec(ctx, ddl); err != nil {
+	if _, err := s.conn.Exec(ctx, restrict.ReplaceAllString(ddl, "")); err != nil {
 		return err
 	}
 	// pg_dump empties the search path, and then no query finds its tables.
@@ -335,12 +339,15 @@ func (s *session) loadTables(ctx context.Context) error {
 		t := &s.cat.Tables[index[c.Rel]]
 		t.Columns = append(t.Columns, col)
 	}
+	// A foreign key to a partitioned table is there once more for every partition.
 	keys, err := collect(ctx, s.conn, `SELECT k.conrelid AS rel, k.contype = 'p' AS primary,
 		ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(n, i) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n ORDER BY u.i) AS columns,
 		coalesce(f.relname::text, '') AS ref,
 		ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY u(n, i) JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n ORDER BY u.i) AS refs
 		FROM pg_constraint k LEFT JOIN pg_class f ON f.oid = k.confrelid
-		WHERE k.contype IN ('p', 'f') ORDER BY k.conrelid, k.conname`, pgx.RowToStructByName[pgConstraint])
+		WHERE k.contype IN ('p', 'f') AND NOT EXISTS (SELECT 1 FROM pg_constraint o WHERE o.contype = 'f' AND o.conrelid = k.conrelid
+			AND o.conkey = k.conkey AND o.confrelid <> k.confrelid AND o.confrelid IN (SELECT relid FROM pg_partition_ancestors(k.confrelid)))
+		ORDER BY k.conrelid, k.conname`, pgx.RowToStructByName[pgConstraint])
 	if err != nil {
 		return err
 	}

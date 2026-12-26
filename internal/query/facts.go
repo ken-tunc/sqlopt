@@ -178,11 +178,10 @@ func (c *compiler) passes(a *arm, table string, has func(table, column string) b
 			for c.punct(next, ")") {
 				next++
 			}
-			if name == "" || !c.named(next, it.hi) { // (SELECT d.id) without more always has a row
-				continue
-			}
-			if from, _ := c.column(lo, end, has); from == "" || from == table {
-				return true
+			if name != "" && c.named(next, it.hi) { // (SELECT d.id) without more always has a row
+				if from, _ := c.column(lo, end, has); from == "" || from == table {
+					return true
+				}
 			}
 		}
 	}
@@ -715,6 +714,10 @@ func (c *compiler) column(lo, hi int, has func(table, column string) bool) (tabl
 		return "", ""
 	}
 	for a := c.armOf(lo); a != nil; a = a.parent {
+		// DO UPDATE reads the row that is there, and the new one.
+		if len(a.conflicts) > 0 && lo >= a.conflicts[0].lo && (alias == a.as || alias == "excluded") && has(a.target, name) {
+			return a.target, name
+		}
 		unknown := false // a relation here may have the column
 		for _, r := range a.refs {
 			switch {

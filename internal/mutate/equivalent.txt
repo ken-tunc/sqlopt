@@ -31,6 +31,7 @@ query/rules.go clauseAt: x.lo <= at => < # a clause starts with its keyword, or 
 query/rules.go reused: literal 1 + 1 (2) # the first value has at least one token before its comma
 query/rules.go reused: i < s.hi => <= # s.hi is a keyword, a comma or a closing parenthesis
 query/rules.go excluded: i < w.hi => <= # w.hi is a keyword or a closing parenthesis
+query/rules.go excluded: continue => break (3) # the target is that of the arm, so it is the same for the other conflicts
 query/rules.go excluded: i < s.hi => <= # s.hi is a keyword or the end
 query/rules.go excluded: i < c.match[s.lo+1] => <= # a parenthesis is no name
 query/scope.go analyze: i < cl.hi => <= # cl.hi is a keyword or a closing parenthesis
@@ -44,3 +45,5 @@ query/facts.go fromSubquery: a.lo < c.match[lo] => <= # a statement never starts
 txuse/txuse.go usesLocal: c.lo <= v.Pos() => < # a function does not start with a variable
 txuse/txuse.go usesLocal: v.Pos() < c.hi => <= # a function ends with a brace, which separates it from the next variable
 rt/reuse.go Close: other.used < oldest.used => <= # no two statements have the same clock
+query/facts.go column: lo >= a.conflicts[0].lo => > # the first token is the word CONFLICT, not a column
+cli/tx.go findTx: continue => break # the main function of a test is the only file of its package

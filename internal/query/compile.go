@@ -591,7 +591,8 @@ func (c *compiler) orderBy(b *builder, cl clause, x ctx, distinctOn bool) error 
 				return c.fail(i, "ORDER BY ... USING is not supported with @sort")
 			}
 		}
-		n.Fixed = c.word(end-1, "asc") || c.word(end-1, "desc")
+		// Else a column: d.desc, or in SQLite just desc.
+		n.Fixed = (c.word(end-1, "asc") || c.word(end-1, "desc")) && !c.punct(end-2, ".") && !c.startsOperand(end-1)
 		c.frags[id].fixed = n.Fixed
 		if err := c.flat(in, t.lo, end, x, false); err != nil {
 			return err

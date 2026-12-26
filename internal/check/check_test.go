@@ -144,6 +144,7 @@ func TestRejected(t *testing.T) {
 		{"no tables", "many", one, fake{params: orgs, columns: id, noTables: bad}, "cannot list the tables of the query: syntax error"},
 		{"hidden table", "many", "SELECT id FROM users", fake{columns: id, tables: []string{"zz", "users", "docs"}}, "docs is used in a way that sqlopt cannot check"},
 		{"view", "many", "SELECT id FROM recent", fake{columns: id, tables: []string{"recent"}}, "recent shows rows of docs"},
+		{"view after a listed table", "many", "SELECT r.id FROM recent r, docs d WHERE d.org = :org", fake{params: []schema.Type{number}, columns: id, tables: []string{"docs", "recent"}}, "recent shows rows of docs"},
 		{"count below markers", "many", "SELECT u.id FROM users u JOIN (SELECT count(*) AS n FROM people p WHERE (\n@opt A\np.id = 1\n@opt B\nOR p.id = 2)) c ON c.n = 0", fake{columns: id}, "q.sql:3: Q: count(...) is computed from rows"},
 		{"column of a type with the name of a function", "many", "SELECT u.id FROM users u JOIN (SELECT p.count AS n FROM people p WHERE (\n@opt A\np.id = 1\n@opt B\nOR p.id = 2)) c ON c.n = 0", fake{columns: id}, "count(...) is computed from rows"},
 		{"combination", "many", one + "\n@opt A\nAND id = 1\n@opt B\nAND id = 2", fake{params: orgs, columns: id, describe: func(sql string) (*Desc, error) {

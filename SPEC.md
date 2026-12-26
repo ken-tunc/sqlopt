@@ -330,6 +330,13 @@ What to know about the theorems on whole queries:
   and their order must be what a plain Go evaluation gives.
 - Random whole queries run on two databases that differ only in rows of other tenants.
   The results must be equal, and forgetting a permission must not add a row.
+- Small random queries put permissions where they could do harm: below NOT, in outer joins, in
+  subqueries that are counted, behind aliases. Many are rejected; those that are
+  accepted run on several small databases, and must have the same two properties. The
+  columns have random names, such as `offset` or `values`.
+- Random INSERT, UPDATE and DELETE statements run on every database. No row of another tenant
+  may change or come back, and forgetting a permission must not write a row more.
+  `SQLOPT_SCALE=10 make sqlite` runs ten times as many of both.
 - Random permission groups run on every database: rows of other tenants never appear,
   no permission gives no row, and forgetting one never adds a row (P1 to P3).
 - Random joins, subqueries and aggregates run on every database: a result column that is not a
