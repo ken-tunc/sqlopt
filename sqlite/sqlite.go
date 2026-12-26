@@ -39,7 +39,6 @@ type session struct {
 	// views has the names of all views. mixed are those whose rows come from
 	// both sides of a UNION or the like, or from VALUES, directly or through another view.
 	views, mixed map[string]bool
-	triggers     map[string]bool
 }
 
 // Open creates a scratch database with the schema.
@@ -48,7 +47,7 @@ func (Dialect) Open(ctx context.Context, ddl string) (check.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &session{conn: conn, cat: &schema.Catalog{}, views: map[string]bool{}, mixed: map[string]bool{}, triggers: map[string]bool{}}
+	s := &session{conn: conn, cat: &schema.Catalog{}, views: map[string]bool{}, mixed: map[string]bool{}}
 	if err := s.load(ddl); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
@@ -162,8 +161,8 @@ func (s *session) Tables(_ context.Context, sql string, _ []schema.Type) ([]stri
 	// below.
 	out := slices.DeleteFunc(views, func(v string) bool { return slices.Contains(behind, v) })
 	for _, a := range used {
-		// What a CTE uses is part of the statement.
-		direct := !s.views[a.view] && !s.triggers[a.view]
+		// What a CTE uses is part of the statement, unless the CTE is in a view or trigger.
+		direct := a.view == "" || !s.views[a.view] && mentions(sql, a.view)
 		// Counting the rows of a view looks like a use of the table behind it.
 		if direct && !(a.read && a.column == "" && slices.Contains(behind, a.table)) {
 			out = append(out, a.table)
@@ -171,6 +170,13 @@ func (s *session) Tables(_ context.Context, sql string, _ []schema.Type) ([]stri
 	}
 	slices.Sort(out)
 	return slices.Compact(out), st.Close()
+}
+
+// mentions reports whether name, which is in small letters, stands in sql as a word.
+func mentions(sql, name string) bool {
+	unquote := strings.NewReplacer(`""`, `"`, "``", "`")
+	word := regexp.MustCompile(`(^|[^\pL\pN_$])` + regexp.QuoteMeta(unquote.Replace(name)) + `($|[^\pL\pN_$])`)
+	return word.MatchString(unquote.Replace(strings.ToLower(sql)))
 }
 
 // ---- schema ----
@@ -239,13 +245,6 @@ func (s *session) load(ddl string) error {
 		WHERE l.schema = 'main' AND l.type IN ('table', 'view', 'virtual') AND l.name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY lower(l.name)`)
 	if err != nil {
 		return err
-	}
-	triggers, err := s.rows("SELECT name FROM sqlite_schema WHERE type = 'trigger'")
-	if err != nil {
-		return err
-	}
-	for _, t := range triggers {
-		s.triggers[strings.ToLower(t[0])] = true
 	}
 	for _, t := range tables {
 		if err := s.loadTable(t[0], t[1] == "view"); err != nil {

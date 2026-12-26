@@ -372,6 +372,21 @@ func TestPartialIndex(t *testing.T) {
 	}
 }
 
+// TestHiddenCTE checks that a CTE inside a view or trigger is not taken for one of the query.
+func TestHiddenCTE(t *testing.T) {
+	s := open(t, `CREATE TABLE docs (id INTEGER PRIMARY KEY, org int); CREATE TABLE users (id INTEGER PRIMARY KEY); CREATE TABLE log (id int);
+CREATE VIEW recent AS WITH c AS (SELECT id, org FROM docs) SELECT id, org FROM c;
+CREATE TRIGGER clean AFTER INSERT ON users BEGIN DELETE FROM log WHERE id IN (WITH c AS (SELECT id FROM docs) SELECT id FROM c); END;`)
+	for _, sql := range []string{
+		"SELECT recent.id FROM recent WHERE recent.org = :org",
+		"INSERT INTO users (id) VALUES (:id) RETURNING id",
+	} {
+		if _, err := read(s, sql, map[string]string{"docs": "org", "recent": "org"}); err != nil {
+			t.Errorf("%s: %v", sql, err)
+		}
+	}
+}
+
 // TestReplaces checks tables whose writes can delete other rows.
 func TestReplaces(t *testing.T) {
 	for _, c := range []struct {

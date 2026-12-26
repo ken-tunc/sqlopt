@@ -207,7 +207,7 @@ func (c *checker) cuts(ctx context.Context, written string, d *Desc) error {
 	}
 	// The rules rely on where conditions end, and on their ANDs and ORs.
 	if got, err := c.s.Canonical(ctx, c.q.Grouped(c.Placeholder), d.Params); err != nil || got != want {
-		return c.fail(c.q.Line, "the database reads the conditions in another way than sqlopt; put parentheses around their parts")
+		return c.fail(c.q.Line, "the database reads the conditions in another way than sqlopt; put parentheses around their parts, and quotes around names like \"offset\"")
 	}
 	return nil
 }

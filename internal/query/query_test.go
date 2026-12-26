@@ -86,6 +86,7 @@ func TestRejects(t *testing.T) {
 		{"G3 two CTEs with one name, marked twice", sql("WITH w AS (SELECT * FROM u WHERE", "@opt A", "u.x = 1", "@opt B", "OR u.y = 1) SELECT 1 FROM (WITH w AS (SELECT * FROM v WHERE", "@opt C", "v.x = 1) SELECT 1 FROM w) s LEFT JOIN w ON TRUE"), "w contains markers on OR"},
 		{"G3 EXCEPT", sql("SELECT 1 FROM t EXCEPT SELECT 1 FROM u WHERE", "@opt A", "u.x = 1"), "EXCEPT"},
 		{"G3 INTERSECT after EXCEPT", sql("SELECT 1 FROM t EXCEPT SELECT 1 FROM u INTERSECT SELECT 1 FROM v WHERE", "@opt A", "v.x = 1"), "EXCEPT"},
+		{"G3 CTE after ON conflict()", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t JOIN u ON conflict (t.id) WHERE t.id NOT IN (SELECT id FROM w)"), "w contains markers and cannot be used inside a condition"},
 		{"G3 CTE in NOT EXISTS", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t WHERE NOT EXISTS (SELECT 1 FROM w)"), "w contains markers and cannot be used inside a condition"},
 		{"G3 CTE in ON", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t JOIN v ON NOT EXISTS (SELECT 1 FROM w)"), "inside a condition"},
 		{"G3 CTE in HAVING", sql("WITH w AS (SELECT u.id FROM u WHERE", "@opt A", "u.x = 1) SELECT 1 FROM t GROUP BY 1 HAVING 0 = (SELECT count(*) FROM w)"), "inside a condition"},
@@ -693,6 +694,7 @@ func TestGrouped(t *testing.T) {
 	for in, want := range map[string]string{
 		"SELECT 1 FROM t WHERE union": "SELECT 1 FROM t WHERE)) ((union", // no database accepts that
 		"SELECT 1 FROM t":             "SELECT 1 FROM t",
+		"SELECT 1 FROM t JOIN u USING (id) CROSS JOIN v NATURAL JOIN w WHERE t.b":           "SELECT 1 FROM t JOIN u USING (id) CROSS JOIN v NATURAL JOIN w WHERE ((t.b))",
 		"SELECT 1 FROM t JOIN u ON u.id = t.id AND u.b WHERE t.a = :a OR t.b ORDER BY t.id": "SELECT 1 FROM t JOIN u ON ((u.id = t.id) AND (u.b)) WHERE ((t.a = $1) OR (t.b)) ORDER BY t.id",
 		"SELECT a FROM t WHERE a IN (SELECT b FROM u WHERE c) GROUP BY a HAVING a = 1":      "SELECT a FROM t WHERE ((a IN (SELECT b FROM u WHERE ((c))))) GROUP BY a HAVING ((a = 1))",
 		"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING":               "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING",
@@ -738,6 +740,11 @@ func TestDialects(t *testing.T) {
 		{fold, "SELECT 1 FROM docs d WHERE CASE WHEN d.x LIKE end AND d.org_id = :org AND d.x THEN 0 ELSE 1 END", "docs needs the condition d.org_id"},
 		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND CASE WHEN d.x THEN like END OR d.x", "docs needs the condition d.org_id"},
 		{fold, "SELECT 1 FROM docs d WHERE CASE WHEN d.x THEN end END = 1 AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.x IS DISTINCT FROM offset AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.x NOT LIKE offset AND d.org_id = :org", ""},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x IS NOT DISTINCT FROM offset OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x NOT LIKE offset OR d.x", "docs needs the condition d.org_id"},
+		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND NOT match LIMIT 1", ""},
 		{fold, "SELECT 1 FROM docs d WHERE d.x BETWEEN d.y BETWEEN 0 AND 1 AND d.org_id = :org", "docs needs the condition d.org_id"},
 		{fold, "SELECT 1 FROM docs d WHERE d.x BETWEEN d.y BETWEEN 0 AND 1 AND 1 AND d.org_id = :org", ""},
 		{fold, "SELECT 1 FROM docs d WHERE d.org_id = :org AND d.x = 1 \uFEFFOR 1", "unexpected byte order mark"},
