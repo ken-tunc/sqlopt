@@ -85,7 +85,7 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 		if c.keyword(i) == "replace" && c.word(i+1, "into") && !c.word(i-1, "or") { // WITH ... REPLACE INTO t
 			return nil, c.fail(i, "REPLACE is not supported; use INSERT OR REPLACE")
 		}
-		if t.kind == tString && (c.word(i-1, "into") || c.punct(i-1, ".")) { // SQLite reads a name here
+		if t.kind == tString && (c.word(i-1, "into") || c.punct(i-1, ".") || c.punct(i+1, ".")) { // SQLite reads a name here
 			return nil, c.fail(i, "write the name %s without single quotes", t.text)
 		}
 		if c.keyword(i) == "in" && !c.punct(i+1, "(") && !c.inPosition(i) { // SQLite reads a table here
@@ -218,6 +218,8 @@ func (c *compiler) statement(lo, hi int, x ctx) ([]rt.Node, error) {
 			return nil, c.fail(cl.lo, "markers after EXCEPT are not supported: leaving a condition out would widen the result")
 		case !c.marked(cl.lo, cl.hi):
 			err = c.flat(b, cl.lo, cl.hi, x, true)
+		case cl.kw == "on":
+			return nil, c.fail(cl.lo, "markers inside ON CONFLICT are not supported")
 		case cl.kw == "from":
 			err = c.from(b, cl, x)
 		case cl.kw == "where" || cl.kw == "having":

@@ -223,11 +223,11 @@ func (c *compiler) clauses(lo, hi int) []clause {
 			}
 		case kw == "on":
 			if c.word(i+1, "conflict") {
-				next := i + 2
-				if c.punct(next, "(") {
+				next, target := i+2, c.punct(i+2, "(")
+				if target {
 					next = c.match[next] + 1
 				}
-				if c.word(next, "on") || c.word(next, "do") || c.word(next, "where") { // else a column or a function
+				if c.word(next, "on") || c.word(next, "do") || target && c.word(next, "where") { // else a column or a function
 					start(i, 1)
 				}
 			}
@@ -280,10 +280,14 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 				if c.word(it.lo, "recursive") {
 					it.lo++
 				}
+				if it.lo < it.hi && c.toks[it.lo].kind == tString { // SQLite reads a name here
+					return c.fail(it.lo, "write the name %s without single quotes", c.toks[it.lo].text)
+				}
 				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, marked: c.marked(it.lo, it.hi)})
 			}
 		case "on":
 			conflict, update = true, false
+			a.conds = append(a.conds, span{cl.body, cl.hi}) // may be the ON of a join with a function named conflict
 		case "set":
 			if update = conflict; update {
 				a.updates = append(a.updates, span{})
@@ -465,6 +469,9 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 	} else if i >= hi || notAlias[c.keyword(i)] {
 		a.refs = append(a.refs, r)
 		return i, nil
+	}
+	if c.toks[i].kind == tString { // SQLite reads a name here
+		return i, c.fail(i, "write the name %s without single quotes", c.toks[i].text)
 	}
 	if id := c.id(i); id != "" {
 		r.alias = id
