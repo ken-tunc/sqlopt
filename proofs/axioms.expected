@@ -1,0 +1,10 @@
+'Spec.required_holds' depends on axioms: [propext, Classical.choice]
+'Spec.no_permission_no_row' depends on axioms: [propext, Classical.choice]
+'Spec.fewer_le' depends on axioms: [propext, Classical.choice]
+'Spec.forget_permission' depends on axioms: [propext, Classical.choice]
+'Spec.forget_name' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Spec.text_means_template' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Spec.aliases_defined' does not depend on any axioms
+'Spec.picks_in_order' does not depend on any axioms
+'Spec.order_total' depends on axioms: [propext, Classical.choice]
+'Spec.placeholders_ok' depends on axioms: [propext, Classical.choice, Quot.sound]
