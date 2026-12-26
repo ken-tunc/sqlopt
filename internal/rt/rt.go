@@ -173,7 +173,8 @@ func Render(q *Query, on []bool, order []Pick) (string, []int, error) {
 	if r.err != nil {
 		return "", nil, r.err
 	}
-	return strings.TrimSpace(r.b.String()), r.params, nil
+	// Not TrimSpace: to a database, a no-break space is part of a name.
+	return strings.Trim(r.b.String(), " \n"), r.params, nil
 }
 
 type renderer struct {
