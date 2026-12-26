@@ -50,8 +50,9 @@ CREATE VIEW names AS SELECT u.mail, r.id FROM other.users u JOIN recent r ON r.o
 CREATE MATERIALIZED VIEW stored AS SELECT 1 AS one;
 CREATE TABLE parts (id int NOT NULL) PARTITION BY LIST (id);
 CREATE AGGREGATE other."Total" (int) (SFUNC = int4pl, STYPE = int);
+CREATE AGGREGATE other."Äsum" (int) (SFUNC = int4pl, STYPE = int);
 `)
-	for name, want := range map[string]bool{"count": true, "row_number": true, "json_arrayagg": true, "total": true, "lower": false} {
+	for name, want := range map[string]bool{"count": true, "row_number": true, "json_arrayagg": true, "total": true, "äsum": true, "lower": false} {
 		if s.cat.Aggregates[name] != want {
 			t.Errorf("%s: not %v", name, want)
 		}

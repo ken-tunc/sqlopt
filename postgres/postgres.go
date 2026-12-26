@@ -214,14 +214,14 @@ func (s *session) load(ctx context.Context, ddl string) error {
 		return err
 	}
 	// JSON_ARRAYAGG and JSON_OBJECTAGG are syntax, not functions.
-	names, err := collect(ctx, s.conn, `SELECT lower(proname) FROM pg_proc WHERE prokind IN ('a', 'w')
+	names, err := collect(ctx, s.conn, `SELECT proname::text FROM pg_proc WHERE prokind IN ('a', 'w')
 		UNION VALUES ('json_arrayagg'), ('json_objectagg')`, pgx.RowTo[string])
 	if err != nil {
 		return err
 	}
 	s.cat.Aggregates = map[string]bool{}
-	for _, name := range names {
-		s.cat.Aggregates[name] = true
+	for _, name := range names { // lower() of a name leaves letters like Ä as they are
+		s.cat.Aggregates[strings.ToLower(name)] = true
 	}
 	return s.loadTables(ctx)
 }

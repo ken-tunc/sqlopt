@@ -2,6 +2,7 @@ package query
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -93,18 +94,30 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 			if p == inOther || p == inValue && !shown {
 				return c.fail(at, "a subquery with markers on OR conditions gives a value here, which can decide which rows appear; without a marker more rows could; use such a subquery in EXISTS, IN or FROM, or in the select list of the query itself")
 			}
-			if p == inValue || p == inHaving && shown {
+			if p == inValue {
+				if i := c.reused(a, at, true, has); i != 0 {
+					return c.fail(i, reusedMsg)
+				}
+				continue
+			}
+			if p == inHaving && shown {
 				continue
 			}
 			for _, cl := range c.clauses(a.lo, a.hi) {
 				if setOps[cl.kw] && cl.lo > a.lo {
 					break // the rest belongs to the next arm
 				}
-				if cl.kw != "having" && (shown || cl.kw != "select" && cl.kw != "order" && cl.kw != "window") {
+				if cl.kw != "having" && cl.kw != "select" && (shown || cl.kw != "order" && cl.kw != "window") {
 					continue
 				}
 				for i := cl.body; i < cl.hi; i++ {
-					if names[strings.ToLower(c.id(i))] && c.calls(i, has) && c.belongs(i, a) {
+					if names[functionName(c.id(i))] && c.calls(i, has) && c.belongs(i, a) {
+						if shown && cl.kw == "select" { // fine, unless something else reads the value
+							if j := c.reused(a, i, false, has); j != 0 {
+								return c.fail(j, reusedMsg)
+							}
+							continue
+						}
 						return c.fail(i, "%s(...) is computed from rows that markers on OR conditions decide on, and can decide which rows appear; without a marker more rows could; move it to the select list of the query itself, or remove the markers", c.toks[i].id)
 					}
 				}
@@ -112,6 +125,99 @@ func (q *Query) Aggregates(names map[string]bool, has func(table, column string)
 		}
 	}
 	return nil
+}
+
+// functionName returns id as schema.Catalog.Aggregates has it. PostgreSQL cuts
+// names after 63 bytes, but not inside a character. SQLite has none that long.
+func functionName(id string) string {
+	return strings.ToLower(strings.ToValidUTF8(id[:min(len(id), 63)], ""))
+}
+
+const reusedMsg = "this reads a value of the result that is computed from rows that markers on OR conditions decide on, and can decide which rows appear; without a marker more rows could; if this is a column, write its table before it"
+
+// reused returns the token that makes the value at token at decide about rows,
+// although the value belongs to the result of the query itself, or 0. at is in
+// a select list or a VALUES list of a. single tells that a subquery gives the
+// value; else an aggregate function does, which only HAVING can read again.
+func (c *compiler) reused(a *arm, at int, single bool, has func(table, column string) bool) int {
+	cl := c.clauseAt(a, at)
+	for i := range c.top(cl.body, at) {
+		if c.keyword(i) == "values" {
+			rows := c.splitComma(i+1, at)
+			return c.excluded(a, len(c.splitComma(rows[len(rows)-1].lo+1, at))-1)
+		}
+	}
+	if cl.kw != "select" {
+		return 0
+	}
+	before := c.splitComma(cl.body, at)
+	k := len(before) - 1
+	alias := c.id(c.splitComma(cl.body, cl.hi)[k].hi - 1) // or the end of the value, which does no harm
+	if slices.ContainsFunc(before[:k], func(it boolItem) bool { return c.toks[it.hi-1].text == "*" }) {
+		k = -1 // cannot tell
+	}
+	var named []span // where the name of the value can stand for it
+	if single {
+		named = append(named, a.group)
+	}
+	if c.bare && single {
+		named = append(named, a.conds...)
+	} else if c.bare {
+		named = append(named, a.having)
+	}
+	for _, s := range named {
+		for i := s.lo; i < s.hi; i++ {
+			if alias == "" || c.id(i) != alias || c.read[i] || !c.startsOperand(i) || c.punct(i+1, ".") || c.punct(i+1, "(") {
+				continue
+			}
+			if table, _ := c.column(i, i+1, has); table == "" { // else a column, which comes first
+				return i
+			}
+		}
+	}
+	if single && c.word(a.group.hi-1, "all") { // GROUP BY ALL
+		return a.group.lo
+	}
+	for i := a.group.lo; single && i < a.group.hi; i++ {
+		if c.id(i) != "" && !groupWords[c.id(i)] && c.punct(i+1, "(") { // round(a, 2)
+			i = c.match[i+1]
+		}
+		n, err := strconv.Atoi(c.toks[i].text)
+		if err != nil || c.toks[i-1].kind == tOp || i+1 < a.group.hi && !c.punct(i+1, ",") && !c.punct(i+1, ")") {
+			continue
+		}
+		if k < 0 || n == k+1 { // GROUP BY 1
+			return i
+		}
+	}
+	return c.excluded(a, k)
+}
+
+// groupWords can stand before a parenthesis in GROUP BY without being a function.
+var groupWords = set("distinct", "all", "rollup", "cube", "sets")
+
+// excluded returns the token where the WHERE of a DO UPDATE reads column k of
+// the rows that a gives to an INSERT, or 0. k is negative if it is not known.
+func (c *compiler) excluded(a *arm, k int) int {
+	for a.parent != nil && c.placeOf(a.parent, a.stmt) == inSide { // INSERT INTO t (SELECT ...)
+		a = a.parent
+	}
+	for _, b := range c.arms {
+		if b.stmt != a.stmt {
+			continue
+		}
+		for _, w := range b.updates {
+			for i := w.lo; i < w.hi; i++ {
+				if c.id(i) != "excluded" {
+					continue
+				}
+				if n := slices.Index(a.columns, c.id(i+2)); k < 0 || n < 0 || n == k {
+					return i
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // calls reports whether the name at i is that of a function, or could be:
@@ -151,12 +257,7 @@ const (
 // placeOf returns the role of what starts at token at in a: a relation, a
 // condition, or the statement in a subquery.
 func (c *compiler) placeOf(a *arm, at int) role {
-	cl := clause{}
-	for _, x := range c.clauses(a.lo, a.hi) {
-		if x.lo <= at {
-			cl = x
-		}
-	}
+	cl := c.clauseAt(a, at)
 	switch cl.kw {
 	case "where":
 		return inRows
@@ -166,9 +267,9 @@ func (c *compiler) placeOf(a *arm, at int) role {
 		if !c.isStatement(at-1) || c.derived[at-1] || slices.ContainsFunc(a.conds, func(s span) bool { return s.lo <= at && at < s.hi }) {
 			return inRows
 		}
-	case "select", "order", "window", "returning", "insert", "set":
+	case "select", "order", "window", "returning", "set":
 		return inValue
-	case "with", "", "union", "intersect": // (SELECT ...) UNION (SELECT ...); G3 rejects markers after EXCEPT
+	case "with", "", "union", "intersect", "insert": // (SELECT ...) UNION (SELECT ...), INSERT INTO t (SELECT ...); G3 rejects markers after EXCEPT
 		if c.word(at-2, "as") || c.word(at-2, "materialized") { // else WITH ... VALUES or WITH ... (SELECT ...)
 			return inWith
 		}
@@ -180,6 +281,16 @@ func (c *compiler) placeOf(a *arm, at int) role {
 		return inSide
 	}
 	return inOther
+}
+
+// clauseAt returns the clause of a that token at is in.
+func (c *compiler) clauseAt(a *arm, at int) (cl clause) {
+	for _, x := range c.clauses(a.lo, a.hi) {
+		if x.lo <= at {
+			cl = x
+		}
+	}
+	return cl
 }
 
 // shown reports whether the values of a go into the result and nowhere else:

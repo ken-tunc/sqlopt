@@ -119,6 +119,46 @@ func TestAggregates(t *testing.T) {
 		{"SELECT 1 FROM (SELECT x.count AS n FROM u x WHERE G) z", "count(...)"},
 		{"SELECT 1 FROM (SELECT x.count AS n FROM a x WHERE G) z", ""},
 		{"SELECT 1 FROM (SELECT count AS n, count.id, s.count.id FROM u x WHERE G) z", ""},
+		// A value of the result that something else reads again.
+		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "reads a value"},
+		{"SELECT (SELECT x.n FROM u x WHERE G) AS k, t.a FROM t GROUP BY 2", ""},
+		{"SELECT t.*, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 3", "reads a value"},
+		{"SELECT t.*, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY 1", "reads a value"}, // cannot tell what 1 is
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY t.a, ROLLUP (1, 2)", "reads a value"},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY DISTINCT 2, 1", "reads a value"},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY ALL 2, 1", "reads a value"},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY round(t.a, 2), t.a + 2, 2 + t.a", ""},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY ALL", "reads a value"},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY k", "reads a value"},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) k FROM t GROUP BY t.a, k", "reads a value"},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY t.k, k(1), k.a", ""},
+		{"SELECT (SELECT x.n FROM u x WHERE G) AS count FROM a GROUP BY count", ""}, // the column a.count
+		{"SELECT t.a, 1 + (SELECT x.n FROM u x WHERE G) FROM t GROUP BY t.a", ""},
+		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM t UNION SELECT t.a FROM t GROUP BY 1", ""},
+		{"SELECT count(*) AS k FROM u x WHERE G GROUP BY k", ""},                             // not a query that a database accepts
+		{"SELECT (SELECT x.n FROM u x WHERE G) AS k FROM (SELECT 1 AS k) t WHERE k = 1", ""}, // a column in PostgreSQL
+		{"SELECT (SELECT x.n FROM u x WHERE G) FROM t GROUP BY (t.a)", ""},
+		{"SELECT t.a, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY ROLLUP ((t.a, 2))", "reads a value"},
+		{"SELECT t.*, (SELECT x.n FROM u x WHERE G) AS k FROM t GROUP BY t.a", ""},
+		{"SELECT x.a, count(*) FROM u x WHERE G GROUP BY ALL", ""},
+		{"SELECT x.*, count(*) FROM u x WHERE G GROUP BY 1", ""},
+		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE excluded.id = t.id", ""},
+		{"INSERT INTO t (SELECT count(*), n FROM u x WHERE G) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t VALUES ((SELECT x.n FROM u x WHERE G), date('now')) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.id > excluded.date", "reads a value"},
+		{"WITH i AS (INSERT INTO w (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE w.n > excluded.n RETURNING id) INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G", ""},
+		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = excluded.n WHERE t.id = excluded.id", ""},
+		{"INSERT INTO t (n, id) SELECT count(*), 1 FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = excluded.n WHERE t.id = excluded.id", ""},
+		{"INSERT INTO t SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, a, n) SELECT w.*, (SELECT x.n FROM u x WHERE G) FROM w WHERE true ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, a, n) SELECT w.*, (SELECT x.n FROM u x WHERE G) FROM w WHERE true ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.id = excluded.id", "reads a value"},
+		{"INSERT INTO t (id, n) VALUES (1, 2), (1, (SELECT x.n FROM u x WHERE G)) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) VALUES (1, (SELECT x.n FROM u x WHERE G)) ON CONFLICT (id) DO UPDATE SET n = excluded.n WHERE t.id = excluded.id", ""},
+		{"INSERT INTO t (id, n) VALUES (1, (SELECT count(*) FROM u x WHERE G)) ON CONFLICT (id) DO UPDATE SET n = excluded.n WHERE t.id = excluded.id", ""},
+		{"INSERT INTO t (id, n) (SELECT 1, count(*) FROM u x WHERE G) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) (SELECT x.a, x.n FROM u x WHERE G) ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", ""},
+		{"INSERT INTO t (id, n) SELECT 1, 2 UNION SELECT 1, count(*) FROM u x WHERE G ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
+		{"INSERT INTO t (id, n) SELECT 1, count(*) FROM u x WHERE G UNION SELECT 1, 2 ON CONFLICT (id) DO UPDATE SET n = 1 WHERE t.n > excluded.n", "reads a value"},
 		// Markers elsewhere do not matter: they are filters, and G3 keeps them out of conditions.
 		{"SELECT 1 FROM t JOIN (SELECT count(*) AS n FROM u x WHERE\n-- @opt A\nx.a = 1) z ON z.n = 0", ""},
 	}
@@ -154,6 +194,50 @@ func TestAggregatesOfSQLite(t *testing.T) {
 		}
 		if err := qs[0].Aggregates(set("count", "max", "min"), none); (err == nil) != ok {
 			t.Errorf("%s: got %v", item, err)
+		}
+	}
+}
+
+// TestNamesOfSQLite has conditions that read the select list by its names.
+func TestNamesOfSQLite(t *testing.T) {
+	lite := Options{Lex: LexOptions{BareColumns: true}}
+	has := func(table, column string) bool { return table == "t" && column == "n" }
+	const value = "SELECT t.id, (SELECT x.n FROM u x WHERE G) AS k FROM t "
+	for sql, ok := range map[string]bool{
+		value + "WHERE k = 0":                                                    false,
+		value + "WHERE t.k = 0 AND k(1) = 1 AND t.id = 'k'":                      true,
+		value + "WHERE EXISTS (SELECT 1 FROM w WHERE k = 0)":                     false,
+		value + "WHERE EXISTS (SELECT 1 FROM w, k)":                              true,
+		value + "WHERE EXISTS (SELECT 1 FROM k)":                                 true,
+		value + "WHERE EXISTS (SELECT 1 FROM w AS k WHERE k.a = 0)":              true,
+		value + "JOIN w ON k = 0":                                                false,
+		value + "ORDER BY k":                                                     true,
+		"SELECT (SELECT x.n FROM u x WHERE G) AS n FROM t WHERE n = 0":           true, // the column t.n
+		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING k < 3":   false,
+		"SELECT x.c, count(*) AS k FROM u x WHERE G GROUP BY x.c HAVING x.c < 3": true,
+		"SELECT count(z.k) AS k FROM (SELECT * FROM u x WHERE G) z WHERE k = 1":  true, // the column z.k
+	} {
+		qs, err := Parse("q.sql", "-- name: Q :many\n"+regexp.MustCompile(`\bG\b`).ReplaceAllString(sql, group), lite)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := qs[0].Aggregates(set("count"), has); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), "reads a value") {
+			t.Errorf("%s: got %v", sql, err)
+		}
+	}
+}
+
+// TestLongNames has names that PostgreSQL cuts after 63 bytes.
+func TestLongNames(t *testing.T) {
+	x := strings.Repeat("x", 61)
+	names := map[string]bool{x + "yz": true, x + "y": true}
+	for name, ok := range map[string]bool{x + "yz": false, x + "yzz": false, x + "yä": false, x + "zzz": true} {
+		q, err := parse("SELECT 1 FROM (SELECT " + name + "(x.n) AS n FROM u x WHERE " + group + ") z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Aggregates(names, func(table, column string) bool { return false }); (err == nil) != ok {
+			t.Errorf("%s: got %v", name, err)
 		}
 	}
 }

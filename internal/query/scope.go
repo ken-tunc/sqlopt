@@ -29,6 +29,9 @@ type arm struct {
 	where  span
 	except bool   // on the right of an EXCEPT
 	target string // table of an INSERT or UPDATE OR REPLACE
+	// columns are those that an INSERT names, if it does.
+	columns       []string
+	group, having span
 
 	conds     []span // WHERE, HAVING and ON conditions
 	conflicts []span // from ON CONFLICT to the next clause, and the WHERE of its target
@@ -306,6 +309,13 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			a.kind = cl.kw
 			a.target, a.as = c.insertTarget(cl.body, cl.hi)
 			a.replace = c.word(cl.body+1, "replace")
+			for i := cl.body; i < cl.hi && !c.word(i, "values") && !c.isStatement(i); i++ {
+				if c.punct(i, "(") {
+					for _, it := range c.splitComma(i+1, c.match[i]) {
+						a.columns = append(a.columns, c.id(it.lo))
+					}
+				}
+			}
 		case "delete":
 			a.kind = cl.kw
 		case "update":
@@ -355,12 +365,15 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			} else { // it belongs to the conflict target, or to a query that joins ON conflict(...)
 				a.conflicts = append(a.conflicts, w)
 			}
+		case "group":
+			a.group = span{cl.body, cl.hi}
 		case "having":
-			a.conds = append(a.conds, span{cl.body, cl.hi})
+			a.having = span{cl.body, cl.hi}
+			a.conds = append(a.conds, a.having)
 		case "union", "intersect", "except":
 			// INTERSECT binds tighter than EXCEPT, so every later arm counts.
 			// ON CONFLICT of an INSERT comes after the last arm.
-			a = &arm{parent: parent, stmt: lo, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, as: a.as}
+			a = &arm{parent: parent, stmt: lo, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, columns: a.columns, as: a.as}
 			c.arms = append(c.arms, a)
 			conflict, update = false, false
 		}
