@@ -155,3 +155,60 @@ jobs:
           go-version: stable
           cache: false
       - run: make mutate-postgres
+
+  coverage:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency: # an older run must not replace the comment of a newer one
+      group: coverage-${{ github.event.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQLOPT_DSN: postgres://postgres@localhost/postgres
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge commit and its parents; the first is the base
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: make -j3 cover
+      - name: Measure the base
+        run: |
+          git worktree add "$RUNNER_TEMP/base" HEAD^1
+          # Without a base that passes its tests, the comment has no comparison.
+          make -j3 -f "$PWD/Makefile" -C "$RUNNER_TEMP/base" COVER="$RUNNER_TEMP/base-coverage" \
+            cover-core cover-postgres cover-sqlite || rm -rf "$RUNNER_TEMP/base-coverage"
+      - name: Report
+        run: |
+          base=
+          if [ -d "$RUNNER_TEMP/base-coverage" ]; then base=$RUNNER_TEMP/base-coverage; fi
+          go run ./internal/coverage coverage $base > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment
+        # The token of a pull request from a fork cannot write.
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.number }}/comments
+        run: |
+          marker='<!-- sqlopt-coverage -->'
+          { echo "$marker"; cat "$RUNNER_TEMP/report.md"; } > "$RUNNER_TEMP/comment.md"
+          urls=$(gh api --paginate "$COMMENTS" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .url")
+          url=${urls%%$'\n'*} # not "| head", which would hide a failure of gh
+          if [ -n "$url" ]; then
+            gh api -X PATCH "$url" -F body=@"$RUNNER_TEMP/comment.md" --silent
+          else
+            gh api "$COMMENTS" -F body=@"$RUNNER_TEMP/comment.md" --silent
+          fi

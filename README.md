@@ -113,6 +113,7 @@ make mutate-sqlite
 # With SQLOPT_DSN set:
 make postgres         # everything that needs a database, and the example
 make mutate-postgres
+make -j3 cover        # coverage of all modules together, as in the comment on a PR
 make generate         # after changing the generator
 ```
 
