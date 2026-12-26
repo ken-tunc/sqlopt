@@ -327,9 +327,11 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		{"SELECT u.id, CAST((SELECT max(u.docs) over LIMIT 1) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.id FROM users u) AS id, count(*) filter", "-> id int64 filter int64!"},
 		{"SELECT u.id, (SELECT v.docs FROM users v LIMIT 1) AS name, d.id AS doc FROM users u LEFT JOIN docs d ON d.id = u.docs AND d.org = :org", "int64 -> id int64 name int64 doc int64"},
+		{"SELECT u.id FROM users u WHERE u.id IN (SELECT z.column1 FROM (VALUES (1), (2)) z)", "-> id int64!"},
 		// Writes.
 		{"INSERT INTO users (id, name, docs) VALUES (:id, :name, :docs) RETURNING *", "int64 string int64? -> id int64! docs int64 name string!"},
 		{"INSERT INTO users (id, name, docs) SELECT u.id, u.name, u.docs FROM users u RETURNING CAST(id + 1 AS INTEGER) AS next", "-> next int64"},
+		{"INSERT INTO users (id, name) SELECT z.column1, 'x' FROM (VALUES (1), (2)) z RETURNING id", "-> id int64!"},
 		{"UPDATE users SET docs = :docs WHERE id = :id RETURNING EXISTS (SELECT 1) AS e, name", "int64? int64 -> e bool! name string!"},
 		{"INSERT INTO docs (id, org) VALUES (:id, :org) ON CONFLICT (id) DO UPDATE SET note = :note WHERE docs.org = excluded.org RETURNING id", "int64 int64 string? -> id int64!"},
 	} {

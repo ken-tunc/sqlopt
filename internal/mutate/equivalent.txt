@@ -27,3 +27,5 @@ query/facts.go fromSubquery: lo < r.pos => <= # a relation is never the parenthe
 query/facts.go fromSubquery: r.pos < c.match[lo] => <= # a relation is never the parenthesis itself
 query/facts.go aggregate: j < c.match[i+1] => <= # a parenthesis is no name
 query/facts.go between: at > 0 => >= # token 0 starts the statement, so it is not BETWEEN
+query/facts.go returnsWritten: literal 0 + 1 # only the last clause matters
+query/facts.go returnsWritten: i < last.hi => <= # nothing follows the last clause

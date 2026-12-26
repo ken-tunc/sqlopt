@@ -29,7 +29,7 @@ type arm struct {
 	target string // table of an INSERT or UPDATE OR REPLACE
 
 	conds     []span // WHERE, HAVING and ON conditions
-	condition bool   // inside one of the parent's conds
+	condition bool   // inside one of the conds of an arm around it
 	replace   bool   // INSERT or UPDATE OR REPLACE
 	as        string // alias of the INSERT target
 	updates   []span // WHERE of every DO UPDATE, empty when absent
@@ -245,6 +245,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 func (c *compiler) analyze(lo, hi int, parent *arm) error {
 	a := &arm{parent: parent, lo: lo, hi: hi}
 	if parent != nil {
+		a.condition = parent.condition
 		for _, s := range parent.conds {
 			a.condition = a.condition || s.lo <= lo && lo < s.hi
 		}

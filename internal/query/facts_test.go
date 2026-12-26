@@ -252,6 +252,12 @@ func TestResultTypes(t *testing.T) {
 		{"SELECT CAST(a AS boolean), CAST(a + 1 AS bool), CAST(count(*) AS BOOLEAN), CAST((a = 1) + 1 AS bool) FROM t", ",,,", false},
 		{"SELECT CAST(a = 1 AS boolean), CAST(NOT a AS BOOL), CAST(:a AS bool), CAST(EXISTS (SELECT 1) AS bool), CAST(TRUE AS bool) FROM t", "boolean,BOOL,bool,bool,bool", false},
 		{"SELECT CAST(CASE WHEN a = 1 THEN 2 END AS bool), CAST(CASE a WHEN 1 THEN 2 END = 2 AS bool), CAST(:a + 1 AS bool) FROM t", ",,", false},
+		{"INSERT INTO t (a) SELECT z.a FROM (VALUES (1), (2)) z RETURNING a", "", false},
+		{"INSERT INTO t (a) WITH y AS (SELECT 1) VALUES (1), (2) RETURNING a", "", false},
+		{"WITH z AS (VALUES (1), (2)) UPDATE t SET a = 1 FROM z WHERE t.a = :a RETURNING a", "", false},
+		{"INSERT INTO t (a) VALUES (1) RETURNING (SELECT z.a FROM (VALUES (1), (2)) z)", "", true},
+		{"SELECT a FROM t WHERE a IN (SELECT z.a FROM (VALUES (1), (2)) z)", "", false},
+		{"SELECT a FROM t WHERE EXISTS (SELECT 1 FROM (SELECT 1 UNION SELECT 2) z)", "", false},
 		{"SELECT CAST(a AS int), t.* FROM t", ",,", false},
 	} {
 		q := must(t, c.sql)
@@ -370,5 +376,28 @@ func TestNeverNull(t *testing.T) {
 	}
 	if got := must(t, "SELECT count(*), t.* FROM t").NeverNull(3); slices.Contains(got, true) {
 		t.Error("a * hides the positions")
+	}
+}
+
+// TestTruth checks what is a bool in Go after CAST(... AS BOOLEAN) in SQLite,
+// which leaves other numbers as they are.
+func TestTruth(t *testing.T) {
+	for sql, want := range map[string]bool{
+		":a": true, "TRUE": true, "false": true, "NOT a": true, "NOT a + 1": true, "EXISTS (SELECT 1)": true,
+		"a = 1": true, "a == 1": true, "a=-1": true, "a <> b + 1": true, "(a = 1)": true, "((:a))": true,
+		"a IS NULL": true, "a IS NOT NULL": true, "a IS b": true, "a BETWEEN 1 AND 2": true, "a NOT BETWEEN 1 AND 2": true,
+		"a IN (1)": true, "a NOT IN (1, 2)": true, "a LIKE b": true, "a NOT LIKE b": true,
+		"a = 1 AND b IN (1) OR NOT c": true, "CAST(a = 1 AS bool)": true, "a = like": true,
+		"a": false, "1": false, "a + 1": false, "count(*)": false, "-TRUE": false, "1 + TRUE": false, ":a + 1": false,
+		"(a = 1) + 1": false, "(a)": false, "(SELECT a = 1)": false, "(a) = 1 AND (b)": false, "a = 1 AND b": false, "a OR b = 1": false,
+		"1 + NOT a = b": false, "1 + EXISTS (SELECT 1)": false, "CAST(a AS bool)": false, "a = b IN (1) + 1": false,
+		"a = b ISNULL + 1": false, "a = b NOTNULL + 1": false, "a = b NOT NULL + 1": false,
+		"like": false, "like(a, b) + 1": false, "1 + like(a, b)": false, "match": false, "1 + match": false,
+		"CASE WHEN a = 1 THEN 2 END": false, "CASE a WHEN 1 THEN 2 END = 2": false,
+	} {
+		got := must(t, "SELECT CAST("+sql+" AS BOOLEAN(1)) FROM t").ResultTypes(1)[0] != ""
+		if got != want {
+			t.Errorf("%s: %t", sql, got)
+		}
 	}
 }

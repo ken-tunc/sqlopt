@@ -271,13 +271,27 @@ func (q *Query) ResultTypes(n int) []string {
 // or the like, or from a VALUES list with several rows, here or in a relation
 // that the query reads.
 func (q *Query) Combined() bool {
-	return slices.ContainsFunc(q.c.arms, func(a *arm) bool { return !a.condition && q.c.combines(a) })
+	written := q.c.returnsWritten()
+	return slices.ContainsFunc(q.c.arms, func(a *arm) bool {
+		return !a.condition && (setOps[q.c.keyword(a.lo)] || !written && q.c.severalRows(a))
+	})
 }
 
-func (c *compiler) combines(a *arm) bool {
-	if setOps[c.keyword(a.lo)] {
-		return true
+// returnsWritten reports whether the result is a RETURNING without subqueries.
+// Its columns are those of the written table, whatever VALUES the rows came from.
+func (c *compiler) returnsWritten() bool {
+	cls := c.clauses(0, len(c.toks))
+	last := cls[len(cls)-1]
+	for i := last.body; i < last.hi; i++ {
+		if c.isStatement(i) {
+			return false
+		}
 	}
+	return last.kw == "returning"
+}
+
+// severalRows reports whether a is a VALUES list with more than one row.
+func (c *compiler) severalRows(a *arm) bool {
 	for _, cl := range c.clauses(a.lo, a.hi) {
 		if cl.kw == "" || cl.kw == "with" { // else INSERT INTO t VALUES ...
 			for i := range c.top(cl.body, cl.hi) {
@@ -348,7 +362,7 @@ func (c *compiler) castType(in span) (value span, typ string) {
 func (c *compiler) typeOf(lo, hi int) string {
 	if in, ok := c.call("cast", lo, hi); ok {
 		value, typ := c.castType(in)
-		if t := strings.ToLower(typ); (t == "boolean" || t == "bool") && !c.isTruth(value) {
+		if isBool(typ) && !c.isTruth(value) {
 			return "" // CAST(2 AS BOOLEAN) is 2, which is no bool in Go
 		}
 		return typ
@@ -362,24 +376,56 @@ func (c *compiler) typeOf(lo, hi int) string {
 	return ""
 }
 
-// isTruth reports whether an expression can only be 0, 1 or NULL.
+func isBool(typ string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(typ), " ") // boolean (1)
+	return name == "boolean" || name == "bool"
+}
+
+// isTruth reports whether an expression can only be 0, 1 or NULL. It knows the
+// usual ways to write that. When in doubt, it says no.
 func (c *compiler) isTruth(s span) bool {
-	if s.hi-s.lo == 1 && c.toks[s.lo].kind == tParam || c.typeOf(s.lo, s.hi) == "boolean" {
+	items, _ := c.splitBool(s.lo, s.hi)
+	return !slices.ContainsFunc(items, func(it boolItem) bool { return !c.isTest(it.span) })
+}
+
+// isTest does the same for an expression without AND and OR around it.
+func (c *compiler) isTest(s span) bool {
+	first := c.keyword(s.lo)
+	switch {
+	case c.match[s.lo] == s.hi-1 && !c.isStatement(s.lo):
+		return c.isTruth(span{s.lo + 1, s.hi - 1})
+	case s.hi-s.lo == 1:
+		return c.toks[s.lo].kind == tParam || first == "true" || first == "false"
+	case first == "not" || isBool(c.typeOf(s.lo, s.hi)):
 		return true
 	}
+	// Arithmetic binds tighter than a comparison, so one of those is enough,
+	// unless something else is not where it usually stands.
 	found := false
 	for i := range c.top(s.lo, s.hi) {
-		if c.keyword(i) == "case" { // CASE WHEN a = b THEN 2 END
+		switch kw := c.keyword(i); kw {
+		case "case", "isnull", "notnull": // CASE WHEN a = b THEN 2 END, a ISNULL + 1
 			return false
+		case "not": // 1 + NOT a = b, a NOT NULL + 1
+			if !c.word(i-1, "is") && !c.word(i+1, "in") && !c.word(i+1, "like") && !c.word(i+1, "between") {
+				return false
+			}
+		case "in": // a IN (1) + 1
+			if c.match[i+1] != s.hi-1 {
+				return false
+			}
+			found = true
+		case "is", "between":
+			found = true
+		case "like": // else a column or a function
+			found = found || i > s.lo && c.toks[i-1].kind != tOp
+		default: // the sign of a number can be part of the operator, as in a=-1
+			op := strings.TrimRight(c.toks[i].text, "+-~")
+			found = found || op == "==" || comparisons[op]
 		}
-		found = found || truths[c.toks[i].text] || truths[c.keyword(i)]
 	}
 	return found
 }
-
-// truths are the operators whose result is 0 or 1. All others bind tighter.
-var truths = set("=", "==", "<>", "!=", "<", ">", "<=", ">=",
-	"and", "or", "not", "is", "in", "like", "glob", "match", "regexp", "between", "isnull", "notnull", "true", "false")
 
 func (c *compiler) neverNull(lo, hi int) bool {
 	if !c.punct(lo+1, "(") {
