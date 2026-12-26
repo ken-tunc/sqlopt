@@ -33,6 +33,23 @@ func (Dialect) Driver() (name, pkg, module string) {
 	return "pgx", "github.com/jackc/pgx/v5/stdlib", "github.com/jackc/pgx"
 }
 
+// TxOptions implements check.Dialect. READ UNCOMMITTED is left out: PostgreSQL
+// accepts it, but runs READ COMMITTED.
+func (Dialect) TxOptions() []check.TxOption {
+	return []check.TxOption{
+		{Name: "ReadOnly", Value: "ReadOnly: true", Doc: "ReadOnly makes the database refuse to change rows."},
+		{Name: "ReadCommitted", Value: "Isolation: sql.LevelReadCommitted", Doc: `ReadCommitted lets every query see what was committed before that query
+started. It is the default, unless the database is configured otherwise.`},
+		{Name: "RepeatableRead", Value: "Isolation: sql.LevelRepeatableRead", Doc: `RepeatableRead lets all queries see the same state of the database. Changing
+a row that another transaction has changed since is an error with SQLSTATE
+40001; run the whole transaction again.`},
+		{Name: "Serializable", Value: "Isolation: sql.LevelSerializable", Doc: `Serializable gives the result of running transactions one after the other, as
+long as all of them use it. If that fails, any query or the commit returns an
+error with SQLSTATE 40001; run the whole transaction again. Do not use what was
+read before DB.Tx has returned nil.`},
+	}
+}
+
 type session struct {
 	admin, conn *pgx.Conn
 	name        string // of the scratch database

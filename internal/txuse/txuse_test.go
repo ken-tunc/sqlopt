@@ -49,7 +49,9 @@ func (q *Queries) Get(id DocID) *GetQuery { return &GetQuery{s: rt.New(q.db)} }
 func (q *GetQuery) One() (Doc, error) { Log = append(Log, q.s.Run()); return Doc{}, nil }
 func (k GetSortKey) Asc() GetSortKey { return k }
 func (db *DB) Close() error { return nil }
-func (db *DB) Tx(fn func(*Tx) error) error { return fn(&Tx{Queries{conn("tx")}}) }
+type TxOption string
+const ReadOnly TxOption = "ReadOnly"
+func (db *DB) Tx(fn func(*Tx) error, options ...TxOption) error { return fn(&Tx{Queries{conn("tx")}}) }
 func Open() *DB { return &DB{Queries{conn("db")}, 0} }
 
 var Log []string
@@ -288,6 +290,7 @@ func twice() {
 	db.Tx(func(b *gen.Tx) error { db.Get(1); return nil })
 }
 func parameter(tx *gen.Tx, db *gen.DB) { db.Get(1) }
+func options(o ...gen.TxOption) { db.Tx(func(tx *gen.Tx) error { db.Get(1); return nil }, gen.ReadOnly); db.Tx(func(tx *gen.Tx) error { tx.Get(1); return nil }, append(o, gen.ReadOnly)...) }
 `
 	first := strings.Count(header, "\n") + 1
 	var want []string
@@ -301,6 +304,7 @@ func parameter(tx *gen.Tx, db *gen.DB) { db.Get(1) }
 		{11, "db runs outside the transaction; use tx"},
 		{15, "db runs outside the transaction; use b"},
 		{17, "db runs outside the transaction; use tx"},
+		{18, "db runs outside the transaction; use tx"},
 	} {
 		want = append(want, fmt.Sprintf("%d: %s", first+w.line, w.msg))
 	}
