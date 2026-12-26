@@ -81,6 +81,9 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 		if kw := c.keyword(i); kw == "table" || kw == "merge" {
 			return nil, c.fail(i, "%s is not supported", strings.ToUpper(t.text))
 		}
+		if c.keyword(i) == "in" && !c.punct(i+1, "(") && !c.inPosition(i) { // SQLite reads a table here
+			return nil, c.fail(i, "something in parentheses is needed after IN")
+		}
 		// What these words mean depends on the next word, which would be another
 		// one after a cut.
 		if t.text == "." || t.is("as") || t.is("distinct") {
@@ -121,6 +124,18 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	}
 	c.placeParams()
 	return c, nil
+}
+
+// inPosition reports whether token i is directly inside position(...).
+func (c *compiler) inPosition(i int) bool {
+	for i--; i >= 0; i-- {
+		if m := c.match[i]; m > i {
+			return c.word(i-1, "position")
+		} else if m != -1 {
+			i = m
+		}
+	}
+	return false
 }
 
 // ---- template building ----
@@ -278,11 +293,15 @@ func (c *compiler) from(b *builder, cl clause, x ctx) error {
 		if err != nil {
 			return err
 		}
-		conds := 0
+		conds, joined := 0, false
 		for i := range c.top(s, e) {
 			switch c.keyword(i) {
+			case "join":
+				joined = true
 			case "right", "full":
-				return c.fail(i, "RIGHT and FULL JOIN cannot be optional")
+				if !joined { // else the function right()
+					return c.fail(i, "RIGHT and FULL JOIN cannot be optional")
+				}
 			case "on", "using", "natural", "cross":
 				conds++
 			}

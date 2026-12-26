@@ -1,6 +1,9 @@
 package query
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // The rules of SPEC.md that need the whole query. The others are enforced
 // while the template is built.
@@ -26,7 +29,7 @@ func (c *compiler) checkCTEs() error {
 	}
 	find := func(name string) (marked, or bool) {
 		for _, w := range c.ctes {
-			if w.name == name {
+			if strings.EqualFold(w.name, name) { // SQLite ignores the case of "V" too
 				marked, or = marked || w.marked, or || w.or
 			}
 		}
@@ -93,7 +96,7 @@ func (c *compiler) required(req map[string]string) error {
 			case hi-lo == 1 && len(a.refs) == 1 && a.parent == nil:
 				r, name = a.refs[0], c.id(lo)
 			}
-			if r == nil || req[r.table] != name {
+			if r == nil || req[strings.ToLower(r.table)] != name {
 				return nil
 			}
 			return r
@@ -142,7 +145,10 @@ func (c *compiler) required(req map[string]string) error {
 	}
 	for _, a := range c.arms {
 		for _, r := range a.refs {
-			if col := req[r.table]; col != "" && !ok[r] {
+			if req[strings.ToLower(r.table)] != "" && r.renamed {
+				return c.fail(r.pos, "%s is listed under require, so its columns cannot be renamed", r.table)
+			}
+			if col := req[strings.ToLower(r.table)]; col != "" && !ok[r] {
 				return c.fail(r.pos, "%s needs the condition %s.%s = :param without @opt (it is listed under require)", r.table, r.alias, col)
 			}
 		}
@@ -167,25 +173,30 @@ func (c *compiler) value(lo, hi int) bool { return hi-lo == 1 && c.toks[lo].kind
 // row of another tenant, which the conflicting key may well belong to.
 func (c *compiler) upserts(req map[string]string) error {
 	for _, a := range c.arms {
-		col := req[a.target]
-		if !a.upsert || col == "" {
+		col := req[strings.ToLower(a.target)]
+		if col == "" {
 			continue
+		}
+		if a.replace {
+			return c.fail(a.lo, "OR REPLACE on %s can delete rows of others (it is listed under require); use ON CONFLICT DO UPDATE", a.target)
 		}
 		column := func(lo, hi int, table string) bool {
 			return hi-lo == 3 && c.id(lo) == table && c.punct(lo+1, ".") && c.id(lo+2) == col
 		}
 		value := func(lo, hi int) bool { return c.value(lo, hi) || column(lo, hi, "excluded") }
-		fine := false
-		items, op := c.splitBool(a.updates.lo, a.updates.hi)
-		for _, it := range items {
-			if c.itemMark(it) != 0 || op == "or" || op == "mixed" {
-				continue
+		for _, w := range a.updates {
+			fine := false
+			items, op := c.splitBool(w.lo, w.hi)
+			for _, it := range items {
+				if c.itemMark(it) != 0 || op == "or" || op == "mixed" {
+					continue
+				}
+				l, r := c.sides(it)
+				fine = fine || column(l.lo, l.hi, a.as) && value(r.lo, r.hi) || column(r.lo, r.hi, a.as) && value(l.lo, l.hi)
 			}
-			l, r := c.sides(it)
-			fine = fine || column(l.lo, l.hi, a.as) && value(r.lo, r.hi) || column(r.lo, r.hi, a.as) && value(l.lo, l.hi)
-		}
-		if !fine {
-			return c.fail(a.lo, "ON CONFLICT DO UPDATE on %s needs WHERE %s.%s = excluded.%s or a :param, without @opt (it is listed under require)", a.target, a.as, col, col)
+			if !fine {
+				return c.fail(a.lo, "ON CONFLICT DO UPDATE on %s needs WHERE %s.%s = excluded.%s or a :param, without @opt (it is listed under require)", a.target, a.as, col, col)
+			}
 		}
 	}
 	return nil

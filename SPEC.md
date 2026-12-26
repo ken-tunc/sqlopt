@@ -83,6 +83,8 @@ Details that are easy to miss:
 - G7 on `INSERT ... ON CONFLICT DO UPDATE` needs a WHERE that compares the
   existing row with a `:param` or with `excluded`. The conflicting row may belong
   to another tenant.
+- G7 rejects `INSERT OR REPLACE` and `UPDATE OR REPLACE` on a listed table for the
+  same reason, and a listed table whose columns are renamed, as in `docs AS d(a, b)`.
 - When sqlopt cannot tell, it rejects.
 
 ## Properties

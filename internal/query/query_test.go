@@ -178,6 +178,34 @@ func TestRejects(t *testing.T) {
 		{"G7 upsert new row only", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE excluded.org_id = :org", "ON CONFLICT DO UPDATE on docs"},
 		{"G7 upsert literal", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = 1", "ON CONFLICT DO UPDATE on docs"},
 		{"G7 upsert not equal", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id <> :org", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 condition in a comment after a number", "SELECT 1 FROM docs d WHERE d.x = 0xe-- AND d.org_id = :org", "d.org_id = :param"},
+		{"G7 condition in a continued string", "SELECT 1 FROM docs d WHERE d.x = E'a'\n'b'\n'\\' AND d.org_id = :org AND d.y = ' AND d.z = ''", "d.org_id = :param"},
+		{"G7 quoted table in another case", "SELECT 1 FROM \"Docs\" d", "d.org_id = :param"},
+		{"G7 upsert on a quoted table in another case", "INSERT INTO \"Docs\" (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1", "ON CONFLICT DO UPDATE on Docs"},
+		{"G7 table with escapes in its name", "SELECT 1 FROM U&\"d\\006fcs\"", "not supported"},
+		{"G7 table with escapes in its name, lower case", "SELECT 1 FROM u&\"docs\"", "not supported"},
+		{"G7 alias set", "SELECT 1 FROM t set JOIN docs d ON true", "d.org_id = :param"},
+		{"G7 alias set after USING", "DELETE FROM t USING u set, docs d WHERE t.id = :id", "d.org_id = :param"},
+		{"G3 quoted CTE in another case", sql("WITH v AS (SELECT u FROM b WHERE b.x = 1", "@opt A", "AND b.y = 2) SELECT 1 FROM t WHERE NOT EXISTS (SELECT 1 FROM \"V\")"), "inside a condition"},
+		{"G7 upsert after UNION", "INSERT INTO docs (id) SELECT 1 UNION ALL SELECT 2 ON CONFLICT (id) DO UPDATE SET x = 1", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 second upsert", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = :org ON CONFLICT (k) DO UPDATE SET x = 2", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 second upsert, conflict target only", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = :org ON CONFLICT (k) WHERE docs.org_id = :org DO UPDATE SET x = 2", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 first upsert", "INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 ON CONFLICT (k) DO UPDATE SET x = 2 WHERE docs.org_id = :org", "ON CONFLICT DO UPDATE on docs"},
+		{"G7 insert or replace", "INSERT OR REPLACE INTO docs (id, org_id) VALUES (:id, :org)", "OR REPLACE on docs"},
+		{"G7 update or replace", "UPDATE OR REPLACE docs SET x = 1 WHERE org_id = :org", "OR REPLACE on docs"},
+		{"G7 update or ignore", "UPDATE OR IGNORE docs SET x = 1 WHERE id = :id", "docs.org_id = :param"},
+		{"G7 renamed columns", "SELECT 1 FROM docs AS d(org_id, id) WHERE d.org_id = :org", "cannot be renamed"},
+		{"G7 column named as", "SELECT d.as FROM docs d", "d.org_id = :param"},
+		{"G7 label as", "SELECT 1 AS as FROM docs d", "d.org_id = :param"},
+		{"G7 IN without parentheses", "SELECT 1 FROM t WHERE t.id IN docs", "after IN"},
+		{"G7 IN without parentheses in a call", "SELECT position(a in b), (t.id IN docs) FROM t", "after IN"},
+		{"G3 CTE after INSERT", sql("INSERT INTO t WITH v AS (SELECT u FROM b WHERE b.x = 1", "@opt A", "AND b.y = 2) SELECT u FROM z WHERE NOT EXISTS (SELECT 1 FROM v)"), "inside a condition"},
+		{"G3 CTE after SEARCH", sql("WITH RECURSIVE r AS (SELECT 1) SEARCH DEPTH FIRST BY id SET o, v AS (SELECT u FROM b WHERE b.x = 1", "@opt A", "AND b.y = 2) SELECT 1 FROM t WHERE NOT EXISTS (SELECT 1 FROM v)"), "inside a condition"},
+		{"G3 ON of an earlier outer join", sql("SELECT 1 FROM a LEFT JOIN b JOIN c ON c.x = b.x AND (", "@opt A", "c.p = 1", "@opt B", "OR c.q = 2) AND c.z = 1 ON b.u = a.u"), "ON of every JOIN"},
+		{"G3 ON of an earlier outer join, USING", "SELECT 1 FROM a LEFT JOIN b JOIN c USING (x) ON b.u = a.u", "ON of every JOIN"},
+		{"G3 ON of an earlier outer join, NATURAL", "SELECT 1 FROM a LEFT JOIN b NATURAL JOIN c ON b.u = a.u", "ON of every JOIN"},
+		{"G3 ON of an earlier outer join, CROSS", "SELECT 1 FROM a LEFT JOIN b CROSS JOIN c ON b.u = a.u", "ON of every JOIN"},
+		{"G3 ON of the first of three joins", "SELECT 1 FROM a LEFT JOIN b JOIN c ON b.x = c.x JOIN e ON e.x = c.x ON b.u = a.u", "ON of every JOIN"},
 		{"G7 upsert with alias", "INSERT INTO public.docs AS d (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1", "WHERE d.org_id"},
 		{"G7 value first, other column", "SELECT 1 FROM docs d WHERE :org = d.id", "d.org_id"},
 		{"G7 value first in ON of another LEFT JOIN", "SELECT 1 FROM docs a LEFT JOIN u ON :org = a.org_id", "a.org_id"},
@@ -357,6 +385,23 @@ func TestAccepts(t *testing.T) {
 		"SELECT count(*) AS from FROM docs WHERE docs.org_id = :org",
 		"(SELECT 1) UNION ALL (SELECT 2) ORDER BY 1;",
 		"INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO NOTHING",
+		"INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = :org ON CONFLICT (k) DO UPDATE SET x = 2 WHERE docs.org_id = :org",
+		"INSERT OR REPLACE INTO t (id) VALUES (:id)",
+		"(SELECT 1 FROM t) FOR UPDATE",
+		"SELECT E'a'\n'b\\'c' FROM t",
+		"SELECT 'a'\n'b\\' FROM t",
+		"SELECT E'a' 'b\\' FROM t",
+		"SELECT u&t.a FROM t",
+		"SELECT f&\"a\" FROM t",
+		"SELECT e=\n'b\\' FROM t",
+		"INSERT OR IGNORE INTO docs (id) VALUES (:id)",
+		"UPDATE OR IGNORE docs SET x = 1 WHERE org_id = :org",
+		"SELECT d.as as from FROM docs d WHERE d.org_id = :org",
+		"SELECT 1 FROM t AS x(a, b)",
+		"SELECT position((a) in b), position(a in b) FROM t",
+		"SELECT 1 FROM a JOIN b CROSS JOIN c",
+		"SELECT 1 FROM a CROSS JOIN b ON a.x = b.x",
+		sql("SELECT 1 FROM a", "@opt A", "JOIN b ON right(b.x, 2) = a.x"),
 		"INSERT INTO docs (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = excluded.org_id",
 		"INSERT INTO docs AS d (id) VALUES (:id) ON CONFLICT (id) DO UPDATE SET x = 1 WHERE d.x = 1 AND :org = d.org_id",
 		"INSERT INTO docs (id) SELECT d.id FROM docs d WHERE d.org_id = :org ON CONFLICT (id) DO UPDATE SET x = 1 WHERE docs.org_id = :org",
@@ -564,6 +609,18 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestRequire(t *testing.T) {
+	for _, c := range []struct{ table, want string }{
+		{"Docs", "docs.org_id = :param"},
+		{"public.docs", "without the schema"},
+	} {
+		_, err := Parse("q.sql", "-- name: Q :many\nSELECT 1 FROM docs", Options{Lex: pg.Lex, Require: map[string]string{c.table: "org_id"}})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: want %q, got %v", c.table, c.want, err)
+		}
+	}
+}
+
 func TestExplicit(t *testing.T) {
 	q, err := parse(sql("SELECT 1 -- note", "FROM t", "@opt J", "JOIN u ON u.id = t.id WHERE t.a = 1", "@opt A", "AND (t.b = :b", "@opt B", "OR t.c) ORDER BY", "@sort S", "t.s NULLS LAST, t.id"))
 	if err != nil {
@@ -594,6 +651,7 @@ func TestDialects(t *testing.T) {
 		{lite, "SELECT [a", "unterminated identifier"},
 		{lite, "SELECT /* /* */ 1", ""},
 		{lite, `SELECT E'a\'`, ""},
+		{lite, `SELECT u&"a" FROM t`, ""},
 		{pg, "SELECT `a`", "unexpected character"},
 		{pg, "SELECT t.j ? 'a', t.j @> t.k, t.a # 1 FROM t", ""},
 		{pg, `SELECT 'a\'`, ""},
