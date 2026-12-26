@@ -300,6 +300,7 @@ func TestQueries(t *testing.T) {
 		{"SELECT id FROM docs WHERE org = :org\n-- @opt A\nAND id = :id\n-- @opt B\nAND note = :id::text", ":id is integer in the whole query but text with B; add a cast"},
 		{"SELECT max(u.id) AS m FROM users u ORDER BY\n-- @opt A\nu.id", "rejects the query as written"},
 		{"SELECT DISTINCT u.id FROM users u ORDER BY\n-- @sort A\nu.id,\n-- @sort B\nu.docs", "rejects the query as written"},
+		{"SELECT u.id FROM users u WHERE $$ OR $$ <> ''\n-- @opt A\nAND u.id = 1", ""},
 		// OVERLAPS and similar operators bind in ways that sqlopt does not know.
 		{"SELECT u.id FROM users u WHERE E'\\' OR ' <> ''\n-- @opt A\nAND /* /* OR */ OR */ u.id = 1", ""},
 		{"SELECT u.id FROM users u WHERE u.id = 1 IS NOT NULL\n-- @opt A\nAND NOT u.id = 2 IS NULL", ""},

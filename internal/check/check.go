@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 
@@ -212,7 +213,10 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 		return c.fail(c.q.Line, "the database cannot list the tables of the query: %v", err)
 	}
 	seen := c.q.Tables()
-	for _, name := range used {
+	// SQLite does not always tell which view it reads, so look at the names in
+	// the text too.
+	names := slices.Concat(used, slices.Sorted(maps.Keys(seen)))
+	for _, name := range names {
 		if c.Require[name] != "" {
 			if !seen[name] {
 				return c.fail(c.q.Line, "%s is used in a way that sqlopt cannot check (it is listed under require)", name)

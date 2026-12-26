@@ -70,13 +70,13 @@ func TestCatalog(t *testing.T) {
 PRAGMA foreign_keys = ON;
 CREATE TABLE Orgs (Id INTEGER PRIMARY KEY);
 CREATE TABLE users (org int REFERENCES orgs, nr INT NOT NULL, mail varchar(20), PRIMARY KEY (nr, org));
-CREATE TABLE posts (id text PRIMARY KEY, org BIGINT NOT NULL, nr int, by_org int REFERENCES orgs (id), f float, d Double Precision, b blob, ok boolean, at datetime, n numeric(10, 2), x,
+CREATE TABLE posts (id text PRIMARY KEY, org BIGINT NOT NULL, nr int, By_Org int REFERENCES orgs (id), f float, d Double Precision, b blob, ok boolean, at datetime, n numeric(10, 2), x,
   size int GENERATED ALWAYS AS (nr + 1), CHECK (nr > 0), FOREIGN KEY (nr, org) REFERENCES users);
 CREATE TABLE strict_one (id text PRIMARY KEY, v any) STRICT;
 CREATE TABLE compact (id text PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE down (id INTEGER PRIMARY KEY DESC);
 CREATE TABLE small (id INT PRIMARY KEY);
-CREATE TABLE swapped (org int, nr int, note text DEFAULT ' union ', FOREIGN KEY (org, nr) REFERENCES users (org, nr));
+CREATE TABLE swapped (org int, nr int, note text DEFAULT ' union ', FOREIGN KEY (Org, Nr) REFERENCES Users (Org, Nr));
 CREATE TABLE odd (id int REFERENCES recent);
 CREATE TABLE lost (id INTEGER PRIMARY KEY REFERENCES nowhere);
 CREATE VIEW recent AS SELECT id, org AS Tenant, nr + 1 AS next FROM posts;
@@ -84,6 +84,9 @@ CREATE VIEW names AS SELECT u.mail, r.id FROM users u JOIN recent r ON r.tenant 
 CREATE VIEW everyone AS SELECT id FROM posts UNION SELECT mail FROM users;
 CREATE VIEW again AS SELECT id FROM everyone;
 CREATE TRIGGER t AFTER INSERT ON posts BEGIN UPDATE users SET mail = ''; END;
+CREATE TRIGGER small AFTER INSERT ON small BEGIN SELECT 1; END;
+CREATE TABLE "Über" (id INTEGER PRIMARY KEY);
+CREATE VIEW "Ähnlich" AS SELECT id FROM "Über";
 `)
 	var b strings.Builder
 	for _, table := range s.cat.Tables {
@@ -142,6 +145,10 @@ users key [nr org] reads [] refs [{[org] orgs [id]}]
   org "int" = "int64" notnull:false
   nr "int" = "int64" notnull:true
   mail "varchar(20)" = "string" notnull:false
+ähnlich key [] reads [über] refs []
+  id "integer" = "int64" notnull:false
+über key [id] reads [] refs []
+  id "integer" = "int64" notnull:true
 ` {
 		t.Errorf("got\n%s", got)
 	}
@@ -152,6 +159,7 @@ CREATE TABLE a (id INTEGER PRIMARY KEY, x int, y text NOT NULL);
 CREATE TABLE b (id int NOT NULL, X bigint REFERENCES a);
 CREATE VIEW v AS SELECT id, y FROM a;
 CREATE VIEW u AS SELECT id FROM a UNION SELECT x FROM b;
+CREATE VIEW w AS SELECT id FROM v;
 CREATE TRIGGER t AFTER DELETE ON b BEGIN UPDATE a SET x = 1; END;
 `
 
@@ -232,6 +240,9 @@ func TestTables(t *testing.T) {
 		"SELECT 1 FROM v":                       "[v]",
 		"SELECT count(*) FROM v":                "[v]",
 		"SELECT v.id FROM v":                    "[v]",
+		"SELECT id FROM w":                      "[w]", // not the view behind it
+		"SELECT count(*) FROM w":                "[w]",
+		"SELECT v.id FROM w, v":                 "[v w]",
 		"SELECT v.id FROM v JOIN a ON a.id=1":   "[a v]",
 		"DELETE FROM a WHERE id = ?1":           "[a]",
 		"UPDATE b SET x = 1":                    "[b]",
@@ -307,6 +318,9 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		// NULL without rows.
 		{"SELECT u.id, CAST(max(u.docs) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.name FROM users u LIMIT 1) AS name", "-> name string"},
+		{"SELECT z.column1 AS name FROM (VALUES ((SELECT u.name FROM users u))) z", "-> name string"},
+		{"SELECT u.id, count(*) over FROM users u", "-> id int64 over int64!"},
+		{"SELECT (SELECT u.id FROM users u) AS id, count(*) filter", "-> id int64 filter int64!"},
 		{"SELECT u.id, (SELECT v.docs FROM users v LIMIT 1) AS name, d.id AS doc FROM users u LEFT JOIN docs d ON d.id = u.docs AND d.org = :org", "int64 -> id int64 name int64 doc int64"},
 		// Writes.
 		{"INSERT INTO users (id, name, docs) VALUES (:id, :name, :docs) RETURNING *", "int64 string int64? -> id int64! docs int64 name string!"},
@@ -328,6 +342,25 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		}
 		if got != c.want && (err == nil || !strings.Contains(got, c.want)) {
 			t.Errorf("%s\ngot  %s\nwant %s", c.sql, got, c.want)
+		}
+	}
+}
+
+// TestViews checks that a listed table cannot be read through a view that is
+// not listed, and that views on views can be used.
+func TestViews(t *testing.T) {
+	s := open(t, `CREATE TABLE docs (id INTEGER PRIMARY KEY, org int NOT NULL);
+CREATE VIEW recent AS SELECT id, org FROM docs;
+CREATE VIEW newest AS SELECT id, org FROM recent;
+CREATE VIEW named AS WITH w AS (SELECT id, org FROM docs) SELECT id, org FROM w;`)
+	for _, c := range []struct{ sql, want string }{
+		{"SELECT n.id FROM newest n WHERE n.org = :org", ""},
+		{"SELECT count(*) AS n FROM newest n JOIN recent ON TRUE WHERE n.org = :org", "recent shows rows of docs"},
+		{"SELECT count(*) AS n FROM docs d JOIN named ON TRUE WHERE d.org = :org", "named shows rows of docs"},
+	} {
+		_, err := read(s, c.sql, map[string]string{"docs": "org", "newest": "org"})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", c.sql, err)
 		}
 	}
 }

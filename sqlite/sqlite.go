@@ -152,11 +152,14 @@ func (s *session) Tables(_ context.Context, sql string, _ []schema.Type) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	out := s.viewsIn(used)
+	views := s.viewsIn(used)
 	var behind []string
-	for _, v := range out {
+	for _, v := range views {
 		behind = append(behind, s.cat.Table(v).Reads...)
 	}
+	// A view behind another one is not a use of its own. Direct uses are added
+	// below.
+	out := slices.DeleteFunc(views, func(v string) bool { return slices.Contains(behind, v) })
 	for _, a := range used {
 		// Counting the rows of a view looks like a use of the table behind it.
 		if a.view == "" && !(a.read && a.column == "" && slices.Contains(behind, a.table)) {
@@ -187,7 +190,8 @@ func (s *session) TypeNamed(name string) schema.Type {
 	return schema.Type{DB: name, Go: goTypes[length.ReplaceAllString(strings.ToLower(name), "")]}
 }
 
-// rows runs a query for its text columns.
+// rows runs a query for its text columns. Names keep their case: SQLite ignores
+// that of ASCII letters only.
 func (s *session) rows(sql string, args ...string) (out [][]string, err error) {
 	st, _, err := s.conn.Prepare(sql)
 	if err != nil {
@@ -202,7 +206,7 @@ func (s *session) rows(sql string, args ...string) (out [][]string, err error) {
 	for st.Step() {
 		row := make([]string, st.ColumnCount())
 		for i := range row {
-			row[i] = strings.ToLower(st.ColumnText(i))
+			row[i] = st.ColumnText(i)
 		}
 		out = append(out, row)
 	}
@@ -224,7 +228,7 @@ func (s *session) load(ddl string) error {
 	if err := s.conn.Exec("PRAGMA foreign_keys = OFF"); err != nil {
 		return err
 	}
-	tables, err := s.rows(`SELECT l.name, l.type, coalesce(m.sql, '') FROM pragma_table_list l JOIN sqlite_schema m ON m.name = l.name
+	tables, err := s.rows(`SELECT l.name, l.type, coalesce(m.sql, '') FROM pragma_table_list l JOIN sqlite_schema m ON m.name = l.name AND m.type IN ('table', 'view')
 		WHERE l.schema = 'main' AND l.type IN ('table', 'view', 'virtual') AND l.name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY lower(l.name)`)
 	if err != nil {
 		return err
@@ -244,7 +248,7 @@ func (s *session) load(ddl string) error {
 		}
 	}
 	for _, t := range tables {
-		s.mixed[t[0]] = t[1] == "view" && combines.MatchString(t[2])
+		s.mixed[strings.ToLower(t[0])] = t[1] == "view" && combines.MatchString(t[2])
 	}
 	for _, t := range s.cat.Tables {
 		s.mixed[t.Name] = s.mixed[t.Name] || slices.ContainsFunc(t.Reads, func(r string) bool { return s.mixed[r] })
@@ -257,9 +261,10 @@ func (s *session) load(ddl string) error {
 	return nil
 }
 
-var combines = regexp.MustCompile(`\b(union|intersect|except)\b`)
+var combines = regexp.MustCompile(`(?i)\b(union|intersect|except)\b`)
 
-func (s *session) loadTable(name string, view bool) error {
+func (s *session) loadTable(original string, view bool) error {
+	name := strings.ToLower(original)
 	if s.cat.Table(name) != nil {
 		return fmt.Errorf("two tables are called %s; sqlopt ignores the case of all letters", name)
 	}
@@ -268,12 +273,13 @@ func (s *session) loadTable(name string, view bool) error {
 	// A primary key of one INTEGER column is the row number, which is never
 	// NULL, unless SQLite made an index for it. Other primary keys allow NULL.
 	cols, err := s.rows(`SELECT c.name, c.type, c."notnull", c.pk, NOT EXISTS (SELECT 1 FROM pragma_index_list(?1) i WHERE i.origin = 'pk')
-		FROM pragma_table_xinfo(?1) c WHERE c.hidden <> 1 ORDER BY c.cid`, name)
+		FROM pragma_table_xinfo(?1) c WHERE c.hidden <> 1 ORDER BY c.cid`, original)
 	if err != nil {
 		return err
 	}
 	keys := map[string]string{}
 	for _, c := range cols {
+		c[0], c[1] = strings.ToLower(c[0]), strings.ToLower(c[1])
 		t.Columns = append(t.Columns, schema.Column{Table: name, Name: c[0], Type: s.TypeNamed(c[1]), NotNull: c[2] == "1" || c[3] != "0" && c[4] == "1"})
 		if c[3] != "0" {
 			keys[c[3]] = c[0]
@@ -282,12 +288,13 @@ func (s *session) loadTable(name string, view bool) error {
 	for i := 1; i <= len(keys); i++ {
 		t.PrimaryKey = append(t.PrimaryKey, keys[fmt.Sprint(i)])
 	}
-	refs, err := s.rows(`SELECT id, "table", "from", coalesce("to", '') FROM pragma_foreign_key_list(?1) ORDER BY id, seq`, name)
+	refs, err := s.rows(`SELECT id, "table", "from", coalesce("to", '') FROM pragma_foreign_key_list(?1) ORDER BY id, seq`, original)
 	if err != nil {
 		return err
 	}
 	last := ""
 	for _, r := range refs {
+		r[1], r[2], r[3] = strings.ToLower(r[1]), strings.ToLower(r[2]), strings.ToLower(r[3])
 		if r[0] != last {
 			t.ForeignKeys = append(t.ForeignKeys, schema.ForeignKey{Table: r[1]})
 			last = r[0]
@@ -296,7 +303,7 @@ func (s *session) loadTable(name string, view bool) error {
 		fk.Columns, fk.Refs = append(fk.Columns, r[2]), append(fk.Refs, r[3])
 	}
 	if view {
-		if t.Reads, err = s.behind(name); err != nil {
+		if t.Reads, err = s.behind(original); err != nil {
 			return err
 		}
 	}
@@ -311,7 +318,7 @@ func (s *session) behind(name string) (out []string, err error) {
 		return nil, err
 	}
 	for _, a := range used {
-		if a.table != name {
+		if a.table != strings.ToLower(name) {
 			out = append(out, a.table)
 		}
 	}

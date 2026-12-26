@@ -120,10 +120,24 @@ func (c *compiler) mayRead(r *tableRef, table string) bool {
 
 // fromSubquery reports whether a column of table can come out of a subquery
 // that stands for a single value, as in SELECT (SELECT id FROM docs WHERE ...).
-// It is NULL if there is no row.
+// It is NULL if there is no row. VALUES ((SELECT ...)) is the same.
 func (c *compiler) fromSubquery(table string) bool {
+	reads := func(lo int) bool { // nothing matches unless lo is a parenthesis
+		return slices.ContainsFunc(c.arms, func(a *arm) bool {
+			return slices.ContainsFunc(a.refs, func(r *tableRef) bool {
+				return lo < r.pos && r.pos < c.match[lo] && c.mayRead(r, table)
+			})
+		})
+	}
 	for _, a := range c.arms {
 		for _, cl := range c.clauses(a.lo, a.hi) {
+			if cl.kw == "" || cl.kw == "with" {
+				for i := range c.top(cl.body, cl.hi) {
+					if c.keyword(i) == "values" && reads(i+1) {
+						return true
+					}
+				}
+			}
 			if cl.kw != "select" && cl.kw != "returning" {
 				continue
 			}
@@ -132,12 +146,8 @@ func (c *compiler) fromSubquery(table string) bool {
 				for c.word(lo, "distinct") || c.word(lo, "all") {
 					lo++
 				}
-				for _, b := range c.arms { // nothing matches unless lo is a parenthesis
-					for _, r := range b.refs {
-						if lo < r.pos && r.pos < c.match[lo] && c.mayRead(r, table) {
-							return true
-						}
-					}
+				if reads(lo) {
+					return true
 				}
 			}
 		}
@@ -174,10 +184,10 @@ func (c *compiler) aggregate(i int, a *arm) bool {
 		return false
 	}
 	end := c.match[i+1] + 1
-	if c.word(end, "filter") {
+	if c.word(end, "filter") && c.punct(end+1, "(") { // else an alias
 		end = c.match[end+1] + 1
 	}
-	if c.word(end, "over") {
+	if c.word(end, "over") && (c.punct(end+1, "(") || c.id(end+1) != "" && !c.word(end+1, "from")) { // else an alias
 		return false
 	}
 	if c.armOf(i) == a {
@@ -239,7 +249,7 @@ func (q *Query) ResultTypes(n int) []string {
 	for k, items := range q.c.results(n) {
 		for i, it := range items {
 			t := q.c.typeOf(it.lo, it.hi)
-			if k > 0 && t != out[i] { // the sides of a UNION differ
+			if k > 0 && !strings.EqualFold(t, out[i]) { // the sides of a UNION differ
 				t = ""
 			}
 			out[i] = t
@@ -255,9 +265,13 @@ func (q *Query) Combined() bool {
 }
 
 // results returns the select list of every side of the query. It returns nil if
-// they are not n expressions each.
+// they are not n expressions each, or if a side is not a plain SELECT.
 func (c *compiler) results(n int) (lists [][]boolItem) {
+	sides := 1
 	for _, cl := range c.clauses(0, len(c.toks)) {
+		if setOps[cl.kw] {
+			sides++
+		}
 		if cl.kw != "select" && cl.kw != "returning" {
 			continue
 		}
@@ -270,12 +284,15 @@ func (c *compiler) results(n int) (lists [][]boolItem) {
 		}
 		items := c.splitComma(lo, cl.hi)
 		if cl.kw == "returning" {
-			lists = nil // INSERT INTO t SELECT ... RETURNING
+			lists, sides = nil, 1 // INSERT INTO t SELECT ... RETURNING
 		}
 		if len(items) != n { // a * stands for several columns
 			return nil
 		}
 		lists = append(lists, items)
+	}
+	if len(lists) != sides { // UNION VALUES (...), UNION (SELECT ...)
+		return nil
 	}
 	return lists
 }
