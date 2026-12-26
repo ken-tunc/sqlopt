@@ -360,9 +360,13 @@ func TxOptions[T ~string](options []T, known map[T]sql.TxOptions) (*sql.TxOption
 	return &out, nil
 }
 
+// anew marks the context of a call that must not use a statement prepared before.
+type anew struct{}
+
 // Check prepares every query with all of its fragments. It fails if the
 // schema of the database is not the one the code was generated for.
 func Check(ctx context.Context, db *sql.DB, qs []*Query) error {
+	ctx = context.WithValue(ctx, anew{}, anew{})
 	var errs []error
 	for _, q := range qs {
 		on, order := make([]bool, len(q.Frags)), []Pick{}

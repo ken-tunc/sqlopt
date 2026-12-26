@@ -29,6 +29,8 @@ func (fake) TxOptions() []check.TxOption {
 	return []check.TxOption{{Name: "Careful", Value: "ReadOnly: true", Doc: "Careful is an option."}}
 }
 
+func (fake) ReuseStatements() bool { return false }
+
 func (f fake) Open(_ context.Context, ddl string) (check.Session, error) {
 	if ddl == "bad" {
 		return nil, errors.New("syntax error")

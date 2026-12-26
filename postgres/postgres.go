@@ -32,6 +32,9 @@ func (Dialect) Driver() (name, pkg, module string) {
 	return "pgx", "github.com/jackc/pgx/v5/stdlib", "github.com/jackc/pgx"
 }
 
+// ReuseStatements implements check.Dialect. pgx keeps them itself.
+func (Dialect) ReuseStatements() bool { return false }
+
 // TxOptions implements check.Dialect. READ UNCOMMITTED is left out: PostgreSQL
 // accepts it, but runs READ COMMITTED.
 func (Dialect) TxOptions() []check.TxOption {

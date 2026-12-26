@@ -43,3 +43,4 @@ query/facts.go fromSubquery: lo < a.lo => <= # a statement never starts at the p
 query/facts.go fromSubquery: a.lo < c.match[lo] => <= # a statement never starts at a closing parenthesis
 txuse/txuse.go usesLocal: c.lo <= v.Pos() => < # a function does not start with a variable
 txuse/txuse.go usesLocal: v.Pos() < c.hi => <= # a function ends with a brace, which separates it from the next variable
+rt/reuse.go Close: other.used < oldest.used => <= # no two statements have the same clock

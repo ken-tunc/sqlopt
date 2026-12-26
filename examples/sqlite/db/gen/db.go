@@ -29,7 +29,7 @@ type Tx struct{ Queries }
 
 // Open connects to the database.
 func Open(ctx context.Context, dsn string) (*DB, error) {
-	pool, err := sql.Open("sqlite3", dsn)
+	pool, err := rt.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err
 	}

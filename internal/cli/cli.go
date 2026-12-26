@@ -135,6 +135,7 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 	name, pkg, _ := d.Driver()
 	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: name, DriverPkg: pkg, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids}
 	in.TxOptions = d.TxOptions()
+	in.Reuse = d.ReuseStatements()
 	opt := check.Options{Placeholder: d.Placeholder(), Require: cfg.Require, IDs: ids, Sampled: cfg.Sampled}
 	files, err := queryFiles(filepath.Join(cfg.dir, cfg.Queries))
 	if err != nil {

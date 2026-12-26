@@ -12,6 +12,7 @@ import (
 
 	"github.com/ken-tunc/sqlopt/internal/check"
 	"github.com/ken-tunc/sqlopt/internal/query"
+	"github.com/ken-tunc/sqlopt/internal/rt"
 	"github.com/ken-tunc/sqlopt/internal/schema"
 )
 
@@ -183,6 +184,25 @@ func TestGolden(t *testing.T) {
 		if string(golden) != string(src) {
 			t.Errorf("%s differs from testdata/golden; look at the change, then run go test ./internal/gen -update\n%s", name, src)
 		}
+	}
+}
+
+// TestReuse checks what changes if the driver does not keep statements.
+func TestReuse(t *testing.T) {
+	in := input()
+	plain, err1 := Generate(in)
+	in.Reuse = true
+	reuse, err2 := Generate(in)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	const name = "internal/rt/reuse.go"
+	if plain[name] != nil || string(reuse[name]) != Header+string(rt.ReuseSource) {
+		t.Errorf("%s is not copied exactly when it is needed", name)
+	}
+	want := strings.Replace(string(plain["db.go"]), `sql.Open("pgx", dsn)`, `rt.Open("pgx", dsn)`, 1)
+	if got := string(reuse["db.go"]); got != want || got == string(plain["db.go"]) {
+		t.Errorf("db.go does not open the database with rt.Open:\n%s", got)
 	}
 }
 

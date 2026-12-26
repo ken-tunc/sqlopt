@@ -32,6 +32,9 @@ type Dialect interface {
 	Driver() (name, pkg, module string)
 	// TxOptions returns what a transaction can be asked for.
 	TxOptions() []TxOption
+	// ReuseStatements reports whether the generated code must keep prepared
+	// statements, because the driver does not.
+	ReuseStatements() bool
 	// Open creates an empty scratch database and applies the schema.
 	Open(ctx context.Context, ddl string) (Session, error)
 }

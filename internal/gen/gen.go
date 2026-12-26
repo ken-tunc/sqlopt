@@ -30,6 +30,7 @@ type Input struct {
 	IDs         schema.IDs
 	Files       []File
 	TxOptions   []check.TxOption
+	Reuse       bool // keep prepared statements
 }
 
 // File is one .sql file.
@@ -80,6 +81,9 @@ func Generate(in Input) (map[string][]byte, error) {
 	g.files["internal/rt/rt.go"] = append([]byte(Header), rt.Source...)
 	if g.arrays {
 		g.files["internal/rt/array.go"] = append([]byte(Header), rt.ArraySource...)
+	}
+	if g.Reuse {
+		g.files["internal/rt/reuse.go"] = append([]byte(Header), rt.ReuseSource...)
 	}
 	return g.files, nil
 }
@@ -243,7 +247,11 @@ func (g *generator) handle(defs []string) error {
 	for _, im := range []string{"context", "database/sql", g.DriverPkg, g.Import + "/internal/rt"} {
 		p.use(im)
 	}
-	p.f(handleSource, g.Driver, strings.Join(defs, ", "))
+	open := "sql.Open"
+	if g.Reuse {
+		open = "rt.Open"
+	}
+	p.f(handleSource, open, g.Driver, strings.Join(defs, ", "))
 	p.f("// Every TxOption there is.\nconst (\n")
 	for i, o := range g.TxOptions {
 		if i > 0 {
@@ -280,7 +288,7 @@ type Tx struct{ Queries }
 
 // Open connects to the database.
 func Open(ctx context.Context, dsn string) (*DB, error) {
-	pool, err := sql.Open(%q, dsn)
+	pool, err := %s(%q, dsn)
 	if err != nil {
 		return nil, err
 	}

@@ -189,6 +189,14 @@ accepts more than other databases.
 - Declare text keys as TEXT. In a VARCHAR or CHAR column the driver turns text that
   looks like an RFC 3339 time into a time, and reading it into the Go type of the
   key is an error.
+- The generated code keeps prepared statements, because the driver compiles the text of
+  every call again. Each connection keeps the 100 texts it used last, also those from
+  transactions, which takes 1 to 2 MB in SQLite if all are in use. They are closed with
+  the connection. This needs version 0.38.1 of the driver or later; with an older one,
+  `Open` is an error.
+- After the schema has changed, SQLite compiles a kept statement again by itself. If
+  `SELECT *` has more or fewer columns than before, the query is an error. `db.Check` always
+  compiles.
 
 ## Imports
 
@@ -330,6 +338,9 @@ What to know about the theorems on whole queries:
   Preparing a statement does not prove that the driver can encode its values.
 - Two transactions run against each other for every option, on databases with different
   defaults: what one sees of the other, which writes fail, and which locks are held.
+- Random calls, transactions and changes of the schema run on two SQLite databases, one with
+  kept statements and one with a new connection for each call. The results must be equal,
+  and no kept statement may hold a lock.
 - Random callbacks run, and what their queries ran on is compared with what `lint`
   reports.
 - Go code that must not compile is compiled, and has to fail for the right reason.

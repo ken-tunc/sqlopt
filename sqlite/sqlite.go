@@ -33,6 +33,9 @@ func (Dialect) Driver() (name, pkg, module string) {
 	return "sqlite3", "github.com/ncruces/go-sqlite3/driver", "github.com/ncruces/go-sqlite3"
 }
 
+// ReuseStatements implements check.Dialect.
+func (Dialect) ReuseStatements() bool { return true }
+
 // TxOptions implements check.Dialect. The transactions of SQLite are always
 // serializable. What can be chosen is when they lock the database, so the names
 // are those of SQLite.
