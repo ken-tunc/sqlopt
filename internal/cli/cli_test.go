@@ -29,7 +29,7 @@ func (fake) TxOptions() []check.TxOption {
 	return []check.TxOption{{Name: "Careful", Value: "ReadOnly: true", Doc: "Careful is an option."}}
 }
 
-func (fake) ReuseStatements() bool { return false }
+func (fake) ReuseStatements() bool { return true }
 
 func (f fake) Open(_ context.Context, ddl string) (check.Session, error) {
 	if ddl == "bad" {
@@ -109,7 +109,7 @@ func TestGenerate(t *testing.T) {
 	if err != nil || !strings.Contains(string(src), "func (q *Queries) ByID(id DocID) *ByIDQuery {") {
 		t.Fatal(err, string(src))
 	}
-	if src, _ := os.ReadFile(filepath.Join(dir, "gen/db.go")); !strings.Contains(string(src), `_ "example.com/fake/stdlib"`) || !strings.Contains(string(src), `sql.Open("fake"`) || !strings.Contains(string(src), `Careful TxOption = "Careful"`) {
+	if src, _ := os.ReadFile(filepath.Join(dir, "gen/db.go")); !strings.Contains(string(src), `_ "example.com/fake/stdlib"`) || !strings.Contains(string(src), `rt.Open("fake"`) || !strings.Contains(string(src), `Careful TxOption = "Careful"`) {
 		t.Fatal(string(src))
 	}
 

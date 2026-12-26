@@ -108,6 +108,21 @@ func compiled(f func()) int64 {
 	return prepared.Load() - before
 }
 
+// TestReuseStatements checks that the driver compiles a text again.
+func TestReuseStatements(t *testing.T) {
+	db := must(sql.Open("counting", "file::memory:"))
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	n := compiled(func() {
+		for range 3 {
+			must(0, must(db.Query("SELECT 1")).Close())
+		}
+	})
+	if keeps := n < 3; (Dialect{}).ReuseStatements() == keeps {
+		t.Errorf("the driver keeps statements: %v (compiled %d times)", keeps, n)
+	}
+}
+
 func TestReuse(t *testing.T) {
 	db, _, _ := pools(t, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
 	db.SetMaxOpenConns(1)
