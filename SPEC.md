@@ -42,8 +42,8 @@ check of every combination against the database are *generator*.
 |---|---|
 | G1. A comment starting with `@` that is not a valid marker | a typo makes an optional condition permanent |
 | G2. AND and OR mixed at the level of a marker | the cut would not follow SQL precedence |
-| G3. `@opt` inside `NOT`, `NOT IN`, `NOT EXISTS`, `EXCEPT` or an expression | leaving a condition out can widen the result |
-| G4. `@opt` on a condition of an AND that is inside an OR | forgetting it widens a permission |
+| G3. `@opt` inside `NOT`, `NOT IN`, `NOT EXISTS`, `EXCEPT` or an expression, in a CTE used in one of these, or on an OR condition that decides which rows an outer join finds | leaving a condition out can widen the result |
+| G4. `@opt` inside an OR, on a condition of an AND or on a JOIN of a subquery | forgetting it widens a permission |
 | G5. One name on both an OR condition and anything else | forgetting it can widen the result |
 | G6. A part that is always present uses an optional alias | the query breaks when the JOIN is left out |
 | G7. A table listed under `require` without its condition, or with an optional one | rows of other tenants become visible |
@@ -63,11 +63,17 @@ AND (
 
 Write the condition without a marker, or mark the whole group.
 
+G3 includes outer joins because `LEFT JOIN blocks b ON ... WHERE b.id IS NULL`
+looks for what is missing, like `NOT EXISTS`. An OR group in that ON without any
+selected condition finds no block, and every blocked row appears.
+
 Details that are easy to miss:
 
 - G3 also covers a common table expression that contains markers, directly or
   through another one. It may be joined, but not used inside a condition or
   after `EXCEPT`.
+- G3 looks at the ON of every outer join and at what stands on its side that can
+  be NULL, subqueries and common table expressions included.
 - G4 covers JOINs too, and subqueries anywhere below the OR.
 - G5 counts every place where the name is used.
 - G7 accepts `column = :param`, or `column = column` of another listed table that
@@ -119,9 +125,9 @@ the order of the values.
   Only required conditions are always there.
 - Conditions hidden in views and database functions.
 - That less data in a subquery means fewer rows, if the query looks for what is
-  missing. With a permission group inside `LEFT JOIN (...) x ... WHERE x.id IS NULL`,
-  forgetting the permission returns more rows. Conditions are checked for this
-  (G3); a joined subquery, or a value computed in a select list, is not.
+  missing. With a permission group inside `JOIN (SELECT count(*) AS n ...) x ON
+  x.n = 0`, forgetting the permission returns more rows. Conditions and outer joins
+  are checked for this (G3); a value computed in a select list is not.
 - Anything if the configuration or CI checks are switched off. Protect both with
   a required review.
 
