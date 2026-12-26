@@ -111,6 +111,13 @@ func TestRender(t *testing.T) {
 	}
 }
 
+func TestKeepsNames(t *testing.T) {
+	got, _, err := Render(&Query{Frags: []Frag{{}}, Body: []Node{text(" SELECT a.\u00a0\n ")}}, []bool{true}, nil)
+	if want := "SELECT a.\u00a0"; err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestMisuseIsAnError(t *testing.T) {
 	for _, c := range []struct {
 		name  string
