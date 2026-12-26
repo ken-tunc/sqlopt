@@ -21,9 +21,9 @@ import (
 	"github.com/ken-tunc/sqlopt/internal/txuse"
 )
 
-// goPackage is a package as "go list" describes it. That of a test has a path
+// builtPackage is a package as "go list" describes it. That of a test has a path
 // like "a [a.test]".
-type goPackage struct {
+type builtPackage struct {
 	Dir        string
 	ImportPath string
 	Export     string // file with its types
@@ -98,16 +98,16 @@ func skipped(dir string, skip map[string]bool) bool {
 
 // listPackages compiles the module and its tests, and returns their packages
 // with everything they import. A package comes after its imports.
-func listPackages(root string) ([]*goPackage, error) {
+func listPackages(root string) ([]*builtPackage, error) {
 	cmd := exec.Command("go", "list", "-test", "-deps", "-export", "-json=Dir,ImportPath,Export,GoFiles,Imports", "./...")
 	cmd.Dir = root
 	out, err := output(cmd)
 	if err != nil {
 		return nil, err
 	}
-	var pkgs []*goPackage
+	var pkgs []*builtPackage
 	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
-		p := new(goPackage)
+		p := new(builtPackage)
 		if err := dec.Decode(p); err == io.EOF {
 			return pkgs, nil
 		} else if err != nil {
@@ -118,7 +118,7 @@ func listPackages(root string) ([]*goPackage, error) {
 }
 
 // findTx reads one package. It also returns the names of the files.
-func findTx(gen string, fset *token.FileSet, p *goPackage, pkgs []*goPackage) ([]txuse.Finding, []string, error) {
+func findTx(gen string, fset *token.FileSet, p *builtPackage, pkgs []*builtPackage) ([]txuse.Finding, []string, error) {
 	var names []string
 	var files []*ast.File
 	for _, name := range p.GoFiles {
