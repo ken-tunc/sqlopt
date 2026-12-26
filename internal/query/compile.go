@@ -712,11 +712,45 @@ func (c *compiler) query(placeholder string) *rt.Query {
 
 // written returns the file's own SQL with comments removed and values
 // replaced by placeholders. It does not go through the template.
-func (c *compiler) written(placeholder string) string {
+func (c *compiler) written(placeholder string) string { return c.source(placeholder, nil) }
+
+// grouped returns the same with parentheses around conditions and their parts.
+func (c *compiler) grouped(placeholder string) string {
+	var spans []span
+	for _, a := range c.arms {
+		for _, cond := range a.conds {
+			spans = append(spans, cond)
+			items, _ := c.splitBool(cond.lo, cond.hi)
+			for _, it := range items {
+				spans = append(spans, it.span)
+			}
+		}
+	}
+	return c.source(placeholder, spans)
+}
+
+// source writes the tokens again, with parentheses around the spans.
+func (c *compiler) source(placeholder string, spans []span) string {
 	q := &rt.Query{Placeholder: placeholder, Params: c.names}
 	b := &builder{}
 	for i := range c.toks {
-		c.token(b, i, true)
+		for _, s := range spans {
+			if s.hi == i {
+				b.text(")")
+			}
+		}
+		b.text(c.toks[i].gap)
+		for _, s := range spans {
+			if s.lo == i {
+				b.text("(")
+			}
+		}
+		c.token(b, i, false)
+	}
+	for _, s := range spans {
+		if s.hi == len(c.toks) {
+			b.text(")")
+		}
 	}
 	q.Body = b.nodes
 	text, _, _ := rt.Render(q, nil, nil)

@@ -335,6 +335,9 @@ func (g *stmtGen) value(all []string) string {
 		table := g.pick("people", "marks")
 		alias, cols := fmt.Sprintf("v%d", g.n), tables[table]
 		value := alias + "." + g.pick(cols...)
+		if g.r.Intn(3) == 0 { // a column of the query around it
+			value = g.pick(all...)
+		}
 		return "(SELECT " + value + " FROM " + table + " " + alias + " WHERE " + alias + "." + g.pick(cols...) + " = " + g.pick(append(all, "99")...) + " LIMIT 1)"
 	}
 	if n < 4 && g.bare {

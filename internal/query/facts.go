@@ -83,7 +83,7 @@ func (q *Query) Tables() map[string]bool {
 
 // MayBeNull reports whether the query can turn a column of table that is never
 // NULL in the table itself into NULL.
-func (q *Query) MayBeNull(table string) bool {
+func (q *Query) MayBeNull(table string, has func(table, column string) bool) bool {
 	c := q.c
 	for i := range c.toks {
 		switch c.keyword(i) {
@@ -110,7 +110,7 @@ func (q *Query) MayBeNull(table string) bool {
 			}
 		}
 	}
-	return c.bare && c.fromSubquery(table)
+	return c.bare && c.fromSubquery(table, has)
 }
 
 // mayRead reports whether r is table, or something that can contain it.
@@ -120,13 +120,14 @@ func (c *compiler) mayRead(r *tableRef, table string) bool {
 
 // fromSubquery reports whether a column of table can come out of a subquery
 // that stands for a single value, as in SELECT (SELECT id FROM docs WHERE ...).
-// It is NULL if there is no row. VALUES ((SELECT ...)) is the same.
-func (c *compiler) fromSubquery(table string) bool {
+// It is NULL if there is no row. VALUES ((SELECT ...)) is the same. The column
+// can also be one of the query around it: (SELECT d.id FROM marks WHERE ...).
+func (c *compiler) fromSubquery(table string, has func(table, column string) bool) bool {
 	reads := func(lo int) bool { // nothing matches unless lo is a parenthesis
 		return slices.ContainsFunc(c.arms, func(a *arm) bool {
 			return slices.ContainsFunc(a.refs, func(r *tableRef) bool {
 				return lo < r.pos && r.pos < c.match[lo] && c.mayRead(r, table)
-			})
+			}) || lo < a.lo && a.lo < c.match[lo] && c.passes(a, table, has)
 		})
 	}
 	for _, a := range c.arms {
@@ -160,7 +161,35 @@ func (c *compiler) fromSubquery(table string) bool {
 	return false
 }
 
-var aggregates = set("avg", "count", "group_concat", "max", "min", "string_agg", "sum", "total",
+// passes reports whether a selects a plain column that is one of table, or that
+// nobody can tell the table of.
+func (c *compiler) passes(a *arm, table string, has func(table, column string) bool) bool {
+	for _, cl := range c.clauses(a.lo, a.hi) {
+		if cl.kw != "select" {
+			continue
+		}
+		for _, it := range c.splitComma(cl.body, cl.hi) {
+			lo := it.lo
+			for c.word(lo, "distinct") || c.word(lo, "all") || c.punct(lo, "(") {
+				lo++
+			}
+			name, end := c.dotted(lo)
+			next := end
+			for c.punct(next, ")") {
+				next++
+			}
+			if name == "" || !c.named(next, it.hi) { // (SELECT d.id) without more always has a row
+				continue
+			}
+			if from, _ := c.column(lo, end, has); from == "" || from == table {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var aggregates = set("avg", "count", "decimal_sum", "group_concat", "max", "min", "string_agg", "sum", "total",
 	"median", "percentile", "percentile_cont", "percentile_disc",
 	"json_group_array", "json_group_object", "jsonb_group_array", "jsonb_group_object")
 
@@ -590,7 +619,8 @@ func (c *compiler) between(i int, has func(table, column string) bool) (table, c
 	return c.columnBefore(at, has)
 }
 
-// inList returns the column before IN (...) if token i is an item of its list.
+// inList returns the column before IN (...) if token i is an item of its list, but
+// not if it is part of a subquery: IN (SELECT ... LIMIT 1, :v).
 func (c *compiler) inList(i int, has func(table, column string) bool) (table, column string) {
 	if !c.punct(i-1, "(") && !c.punct(i-1, ",") {
 		return "", ""
@@ -605,7 +635,7 @@ func (c *compiler) inList(i int, has func(table, column string) bool) (table, co
 			continue
 		}
 		in := i - 1 // before the parenthesis around the token
-		if !c.word(in, "in") {
+		if !c.word(in, "in") || c.isStatement(i) {
 			return "", ""
 		}
 		if c.word(in-1, "not") {

@@ -251,6 +251,11 @@ func TestTables(t *testing.T) {
 		"INSERT INTO b (id) VALUES (1)":         "[b]", // not the foreign key
 		"INSERT INTO a (y) SELECT y FROM v":     "[a v]",
 		"SELECT 1 WHERE 1 IN (SELECT x FROM b)": "[b]",
+		// SQLite reports the name of a CTE like that of a view.
+		"WITH c AS MATERIALIZED (SELECT id FROM a) SELECT id FROM c": "[a]",
+		"WITH c AS (SELECT count(*) AS n FROM a) SELECT n FROM c":    "[a]",
+		"WITH c AS (SELECT count(*) AS n FROM v) SELECT n FROM c":    "[v]",
+		"WITH c AS MATERIALIZED (SELECT id FROM w) SELECT id FROM c": "[w]",
 	} {
 		got, err := s.Tables(ctx, sql, nil)
 		if err != nil || fmt.Sprint(got) != want {
@@ -327,8 +332,13 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		{"SELECT u.id, CAST((SELECT max(u.docs) over LIMIT 1) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.id FROM users u) AS id, count(*) filter", "-> id int64 filter int64!"},
 		{"SELECT u.id, (SELECT v.docs FROM users v LIMIT 1) AS name, d.id AS doc FROM users u LEFT JOIN docs d ON d.id = u.docs AND d.org = :org", "int64 -> id int64 name int64 doc int64"},
+		{"SELECT (SELECT u.id FROM users v WHERE v.id = u.docs) AS id FROM users u", "-> id int64"},
+		{"SELECT (SELECT u.id WHERE u.docs > 1) AS id FROM users u", "-> id int64"},
+		{"SELECT u.id, CAST(decimal_sum(u.docs) AS TEXT) AS s FROM users u", "-> id int64 s string"},
+		{"SELECT u.id FROM users u WHERE u.name IN (SELECT v.name FROM users v LIMIT 1, :n)", "cannot tell the type of :n"},
 		{"SELECT u.id FROM users u WHERE u.id IN (SELECT z.column1 FROM (VALUES (1), (2)) z)", "-> id int64!"},
 		// Writes.
+		{"INSERT INTO users (id, name) VALUES (:id, :name) RETURNING (SELECT users.id FROM docs d WHERE d.org = :org) AS id", "int64 string int64 -> id int64"},
 		{"INSERT INTO users (id, name, docs) VALUES (:id, :name, :docs) RETURNING *", "int64 string int64? -> id int64! docs int64 name string!"},
 		{"INSERT INTO users (id, name, docs) SELECT u.id, u.name, u.docs FROM users u RETURNING CAST(id + 1 AS INTEGER) AS next", "-> next int64"},
 		{"INSERT INTO users (id, name) SELECT z.column1, 'x' FROM (VALUES (1), (2)) z RETURNING id", "-> id int64!"},
@@ -351,6 +361,14 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		if got != c.want && (err == nil || !strings.Contains(got, c.want)) {
 			t.Errorf("%s\ngot  %s\nwant %s", c.sql, got, c.want)
 		}
+	}
+}
+
+// TestPartialIndex checks that WHERE after ON CONFLICT (...) is not taken for a condition.
+func TestPartialIndex(t *testing.T) {
+	s := open(t, "CREATE TABLE tags (id INTEGER PRIMARY KEY, name text, live int); CREATE UNIQUE INDEX i ON tags (name) WHERE live = 1;")
+	if _, err := read(s, "INSERT INTO tags (id, name, live) VALUES (:id, :name, :live) ON CONFLICT (name) WHERE live = 1 DO UPDATE SET id = :id WHERE tags.live = 1 AND excluded.live = 1 RETURNING id", nil); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -90,6 +90,8 @@ func (c *checker) fail(line int, f string, a ...any) error {
 	return &query.Error{File: c.file, Line: line, Query: c.q.Name, Msg: fmt.Sprintf(f, a...)}
 }
 
+func (c *checker) has(table, column string) bool { return c.s.Catalog().Column(table, column) != nil }
+
 // Query checks one query against the database.
 func Query(ctx context.Context, s Session, file string, q *query.Query, o Options) (*Result, error) {
 	c := &checker{Options: o, s: s, q: q, file: file}
@@ -123,7 +125,7 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 	never := q.NeverNull(len(r.Columns))
 	for i := range r.Columns {
 		col := &r.Columns[i]
-		col.NotNull = never[i] || col.NotNull && !q.MayBeNull(col.Table)
+		col.NotNull = never[i] || col.NotNull && !q.MayBeNull(col.Table, c.has)
 	}
 	r.Values, err = c.values(desc)
 	return r, err
@@ -133,7 +135,7 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 func (c *checker) infer(s Untyped, d *Desc) (*Desc, error) {
 	out := &Desc{Params: slices.Clone(d.Params), Columns: slices.Clone(d.Columns)}
 	cat := s.Catalog()
-	for p, uses := range c.q.Uses(func(t, col string) bool { return cat.Column(t, col) != nil }) {
+	for p, uses := range c.q.Uses(c.has) {
 		for _, u := range uses {
 			var t schema.Type
 			if u.Type != "" {
@@ -203,6 +205,10 @@ func (c *checker) cuts(ctx context.Context, written string, d *Desc) error {
 	if got != want {
 		return c.fail(c.q.Line, "the database reads the fragments in another way than sqlopt\n  written: %s\n  cut:     %s", want, got)
 	}
+	// The rules rely on where conditions end, and on their ANDs and ORs.
+	if got, err := c.s.Canonical(ctx, c.q.Grouped(c.Placeholder), d.Params); err != nil || got != want {
+		return c.fail(c.q.Line, "the database reads the conditions in another way than sqlopt; put parentheses around their parts")
+	}
 	return nil
 }
 
@@ -245,7 +251,7 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 func (c *checker) values(d *Desc) ([]Value, error) {
 	cat := c.s.Catalog()
 	out := make([]Value, len(d.Params))
-	for p, uses := range c.q.Uses(func(t, col string) bool { return cat.Column(t, col) != nil }) {
+	for p, uses := range c.q.Uses(c.has) {
 		v := Value{Type: d.Params[p], Null: true}
 		for _, u := range uses {
 			col := cat.Column(u.Table, u.Column)

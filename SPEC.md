@@ -106,6 +106,9 @@ needs real data. For each query:
 2. The template with every fragment and explicit parentheses must be the same
    statement as the file. PostgreSQL parses both and prints its own reading. SQLite
    compiles both, and the programs must be equal.
+   The same goes for the file with parentheses around every condition and around the
+   parts between its ANDs and ORs. So G7 and G8 cannot take something for a
+   condition that is none.
 3. Every combination of fragments is prepared and planned, with all sort keys and
    with none. Every sort key is also tried alone, in both directions. Types must
    not change.

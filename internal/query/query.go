@@ -94,3 +94,8 @@ func (q *Query) Written(placeholder string) string { return q.c.written(placehol
 // condition in parentheses. If the database reads it as the same statement
 // as Written, the fragments were cut at the right places.
 func (q *Query) Explicit(placeholder string) string { return q.c.explicit(placeholder) }
+
+// Grouped returns Written with parentheses around every WHERE, HAVING and ON
+// condition, and around every part between their ANDs or ORs. If the database
+// reads it as the same statement, G7 and G8 have looked at the right conditions.
+func (q *Query) Grouped(placeholder string) string { return q.c.grouped(placeholder) }

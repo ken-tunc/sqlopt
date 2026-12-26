@@ -3,6 +3,7 @@ package query
 import (
 	"fmt"
 	"iter"
+	"slices"
 )
 
 // tableRef is one relation in a FROM clause.
@@ -29,6 +30,7 @@ type arm struct {
 	target string // table of an INSERT or UPDATE OR REPLACE
 
 	conds     []span // WHERE, HAVING and ON conditions
+	conflicts []span // from ON CONFLICT to the next clause
 	condition bool   // inside one of the conds of an arm around it
 	replace   bool   // INSERT or UPDATE OR REPLACE
 	as        string // alias of the INSERT target
@@ -178,6 +180,22 @@ func set(words ...string) map[string]bool {
 	return m
 }
 
+var (
+	beforeOperand = set("select", "distinct", "where", "having", "by", "on", "set", "returning",
+		"and", "or", "not", "when", "then", "else", "case", "between", "in", "is", "escape")
+	likeWords = set("like", "glob", "match", "regexp") // SQLite allows them as names too
+)
+
+// startsOperand reports whether an expression or a name has to start at token i. SQLite
+// reads some keywords as a name there: WHEN end = 1, AND offset = 1.
+// i is not the first token of the query, which is none of these words.
+func (c *compiler) startsOperand(i int) bool {
+	if likeWords[c.keyword(i-1)] {
+		return !c.startsOperand(i - 1)
+	}
+	return c.toks[i-1].kind == tOp || c.punct(i-1, "(") || c.punct(i-1, ",") || beforeOperand[c.keyword(i-1)]
+}
+
 // clauses splits [lo,hi) at its clause keywords, ignoring parentheses.
 func (c *compiler) clauses(lo, hi int) []clause {
 	out := []clause{{lo: lo, body: lo, hi: hi}}
@@ -216,6 +234,7 @@ func (c *compiler) clauses(lo, hi int) []clause {
 			default:
 				start(i, 1)
 			}
+		case tails[kw] && c.startsOperand(i): // a column
 		case kw == "where" || kw == "having" || tails[kw] || setOps[kw]:
 			start(i, 1)
 		case kw == "group" || kw == "order":
@@ -246,7 +265,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 	a := &arm{parent: parent, lo: lo, hi: hi}
 	if parent != nil {
 		a.condition = parent.condition
-		for _, s := range parent.conds {
+		for _, s := range slices.Concat(parent.conds, parent.conflicts) {
 			a.condition = a.condition || s.lo <= lo && lo < s.hi
 		}
 	}
@@ -290,19 +309,20 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			}
 		case "on":
 			conflict, update = true, false
-			a.conds = append(a.conds, span{cl.body, cl.hi}) // may be the ON of a join with a function named conflict
+			a.conflicts = append(a.conflicts, span{cl.body, cl.hi}) // may be the ON of a join with a function named conflict
 		case "set":
 			if update = conflict; update {
 				a.updates = append(a.updates, span{})
 			}
 		case "where":
 			w := span{cl.body, cl.hi}
-			a.conds = append(a.conds, w)
-			switch {
-			case update:
+			if update {
 				a.updates[len(a.updates)-1] = w
-			case !conflict: // else it belongs to the conflict target
+			} else if !conflict {
 				a.where = w
+			}
+			if update || !conflict { // else it belongs to the conflict target, where no subquery is allowed
+				a.conds = append(a.conds, w)
 			}
 		case "having":
 			a.conds = append(a.conds, span{cl.body, cl.hi})
@@ -496,18 +516,18 @@ type boolItem struct {
 // op is "", "and", "or" or "mixed".
 func (c *compiler) splitBool(lo, hi int) (items []boolItem, op string) {
 	cur := boolItem{span: span{lo, hi}}
-	cases, between := 0, false
+	cases, between := 0, 0
 	for i := range c.top(lo, hi) {
 		switch kw := c.keyword(i); {
 		case kw == "case":
 			cases++
-		case kw == "end":
+		case kw == "end" && !c.startsOperand(i): // else a column
 			cases--
 		case cases > 0:
 		case kw == "between":
-			between = true
-		case kw == "and" && between:
-			between = false
+			between++ // SQLite allows a BETWEEN b BETWEEN 0 AND 1 AND 2
+		case kw == "and" && between > 0:
+			between--
 		case kw == "and" || kw == "or":
 			if op == "" {
 				op = kw

@@ -92,7 +92,9 @@ func TestUses(t *testing.T) {
 		{"SELECT 1 FROM a WHERE 1 + id = ANY(:p)", "-"},
 		{"SELECT 1 FROM a WHERE (id, :p) = 1", "-"},
 		{"SELECT 1 FROM a WHERE id IN ((:p))", "-"},
+		{"SELECT 1 FROM a WHERE id IN (SELECT y FROM b LIMIT 1, :p)", "-"},
 		{"SELECT 1 FROM a WHERE id LIKE :p", "-"},
+		{"SELECT 1 FROM a WHERE id LIKE (:p)", "-"},
 		{"SELECT 1 FROM a WHERE id = 1 LIMIT :p", "-"},
 		{"SELECT 1 FROM a WHERE 1 = :p AND 'id' = :q AND :r = 1 AND :s = :t", "- - - - -"},
 		{"SELECT :p", "-"},
@@ -189,7 +191,7 @@ func TestNulls(t *testing.T) {
 		q := must(t, c.sql)
 		var got []string
 		for _, table := range []string{"a", "b"} {
-			if q.MayBeNull(table) {
+			if q.MayBeNull(table, anyColumn) {
 				got = append(got, table)
 			}
 		}
@@ -252,6 +254,9 @@ func TestResultTypes(t *testing.T) {
 		{"SELECT CAST(a AS boolean), CAST(a + 1 AS bool), CAST(count(*) AS BOOLEAN), CAST((a = 1) + 1 AS bool) FROM t", ",,,", false},
 		{"SELECT CAST(a = 1 AS boolean), CAST(NOT a AS BOOL), CAST(:a AS bool), CAST(EXISTS (SELECT 1) AS bool), CAST(TRUE AS bool) FROM t", "boolean,BOOL,bool,bool,bool", false},
 		{"SELECT CAST(CASE WHEN a = 1 THEN 2 END AS bool), CAST(CASE a WHEN 1 THEN 2 END = 2 AS bool), CAST(:a + 1 AS bool) FROM t", ",,", false},
+		{"SELECT a, offset AS x, count(*) FROM t", ",,integer", false},
+		{"SELECT CAST((end + CASE WHEN a AND b THEN 2 END) AS bool) FROM t", "", false},
+		{"SELECT CAST(1 + NOT a BETWEEN b BETWEEN 0 AND 1 AND 2 AS bool) FROM t", "", false},
 		{"INSERT INTO t (a) SELECT z.a FROM (VALUES (1), (2)) z RETURNING a", "", false},
 		{"INSERT INTO t (a) WITH y AS (SELECT 1) VALUES (1), (2) RETURNING a", "", false},
 		{"WITH z AS (VALUES (1), (2)) UPDATE t SET a = 1 FROM z WHERE t.a = :a RETURNING a", "", false},
@@ -266,6 +271,9 @@ func TestResultTypes(t *testing.T) {
 		}
 	}
 }
+
+// anyColumn is a schema whose tables a, b and c have every column.
+func anyColumn(table, _ string) bool { return table == "a" || table == "b" || table == "c" }
 
 // TestBareColumns checks what SQLite allows: columns next to an aggregate, and
 // subqueries whose column keeps its origin.
@@ -316,6 +324,18 @@ func TestBareColumns(t *testing.T) {
 		{"SELECT 1 FROM c WHERE x IN (SELECT max(y) FROM a UNION SELECT y FROM b GROUP BY y)", "a"},
 		{"SELECT (SELECT x FROM a)", "a"},
 		{"SELECT DISTINCT (SELECT x FROM a), 1 FROM b", "a"},
+		// A column of the query around the subquery.
+		{"SELECT (SELECT b.x FROM a) FROM b", "a b"},
+		{"SELECT (SELECT b.x WHERE FALSE) FROM b", "b"},
+		{"SELECT (SELECT x WHERE FALSE) FROM b", "b"},
+		{"SELECT (SELECT DISTINCT ((b.x)) AS z FROM a) FROM b", "a b"},
+		{"SELECT (SELECT ALL b.x z FROM a) FROM b", "a b"},
+		{"SELECT (SELECT b.x) FROM b", ""},
+		{"SELECT (SELECT b.x + 1 FROM a) FROM b", "a"},
+		{"SELECT (SELECT 1 FROM a WHERE b.x) FROM b", "a"},
+		{"SELECT (SELECT 1 FROM a ORDER BY b.x LIMIT 1) FROM b", "a"},
+		{"SELECT (SELECT z.x FROM a) FROM (SELECT x FROM b) z", "a b"},
+		{"INSERT INTO b (x) VALUES (1) RETURNING (SELECT b.x FROM a)", "a b"},
 		{"SELECT 1, ((SELECT x FROM a)) AS z FROM b", "a"},
 		{"SELECT ALL (SELECT x FROM a)", "a"},
 		{"SELECT", ""},
@@ -332,7 +352,7 @@ func TestBareColumns(t *testing.T) {
 		}
 		var got []string
 		for _, table := range []string{"a", "b"} {
-			if qs[0].MayBeNull(table) {
+			if qs[0].MayBeNull(table, anyColumn) {
 				got = append(got, table)
 			}
 		}
@@ -340,7 +360,7 @@ func TestBareColumns(t *testing.T) {
 			t.Errorf("%s\ngot  %q\nwant %q", c.sql, g, c.want)
 		}
 	}
-	if must(t, "SELECT x, max(y), (SELECT x FROM a) FROM a").MayBeNull("a") {
+	if must(t, "SELECT x, max(y), (SELECT x FROM a) FROM a").MayBeNull("a", anyColumn) {
 		t.Error("other databases do not allow this")
 	}
 }

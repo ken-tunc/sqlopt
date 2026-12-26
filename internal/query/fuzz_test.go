@@ -33,7 +33,7 @@ func FuzzParse(f *testing.F) {
 			for _, q := range qs {
 				q.Uses(func(table, column string) bool { return len(table) < len(column) })
 				q.ResultTypes(2)
-				q.MayBeNull("t")
+				q.MayBeNull("t", anyColumn)
 			}
 		}
 		q, err := parse(src)
@@ -47,7 +47,7 @@ func FuzzParse(f *testing.F) {
 		q.Uses(func(table, column string) bool { return len(table) < len(column) })
 		q.NeverNull(2)
 		q.ResultTypes(2)
-		q.MayBeNull("t")
+		q.MayBeNull("t", anyColumn)
 		sorts := false
 		all := make([]bool, len(q.Frags))
 		for i, f := range q.Frags {

@@ -276,6 +276,8 @@ func lexFile(file, src string, o LexOptions) (qs []rawQuery, err error) {
 			}
 		case o.DollarQuotes && (c == 'u' || c == 'U') && strings.HasPrefix(src[i+1:], "&\""):
 			return nil, fail(line, "names written as U&\"...\" are not supported") // may spell a listed table
+		case strings.HasPrefix(src[i:], "\uFEFF"):
+			return nil, fail(line, "unexpected byte order mark") // a blank to SQLite, part of a name to others
 		case isIdentStart(c):
 			j := i
 			for j < len(src) && isIdentPart(src[j]) {

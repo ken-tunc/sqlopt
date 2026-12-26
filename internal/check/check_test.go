@@ -425,3 +425,20 @@ func TestReplaces(t *testing.T) {
 		t.Errorf("a table that deletes conflicting rows was accepted: %v", err)
 	}
 }
+
+// TestConditions checks that the database confirms where conditions end.
+func TestConditions(t *testing.T) {
+	for _, bad := range []error{nil, errors.New("syntax error")} {
+		f := fake{columns: id, params: []schema.Type{number}, canonical: func(sql string) (string, error) {
+			if strings.Contains(sql, "((") && bad == nil {
+				return "other", nil
+			} else if strings.Contains(sql, "((") {
+				return "", bad
+			}
+			return "", nil
+		}}
+		if _, err := run(t, &f, "many", "SELECT id FROM docs WHERE org = :a"); err == nil || !strings.Contains(err.Error(), "reads the conditions in another way") {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+}
