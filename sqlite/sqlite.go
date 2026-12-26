@@ -228,6 +228,10 @@ func (s *session) load(ddl string) error {
 	if err := s.conn.Exec("PRAGMA foreign_keys = OFF"); err != nil {
 		return err
 	}
+	// readersOf changes the schema and rolls back, which the schema can forbid.
+	if err := s.conn.Exec("PRAGMA query_only = OFF; PRAGMA journal_mode = MEMORY"); err != nil {
+		return err
+	}
 	tables, err := s.rows(`SELECT l.name, l.type, coalesce(m.sql, '') FROM pragma_table_list l JOIN sqlite_schema m ON m.name = l.name AND m.type IN ('table', 'view')
 		WHERE l.schema = 'main' AND l.type IN ('table', 'view', 'virtual') AND l.name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY lower(l.name)`)
 	if err != nil {
@@ -319,9 +323,11 @@ func (s *session) loadTable(original string, view bool) error {
 }
 
 // readersOf adds a view to what the other views read. SQLite does not name every
-// view behind another one, but those that read this one break without it.
+// view behind another one, but those that read this one break when it reads
+// itself. Without the view, json_each and the like would mean the built-in one.
 func (s *session) readersOf(view string, tables [][]string) error {
-	if err := s.conn.Exec("SAVEPOINT sqlopt; DROP VIEW " + quote(view)); err != nil {
+	in := "main." + quote(view) // a temporary table can have the same name
+	if err := s.conn.Exec("SAVEPOINT sqlopt; DROP VIEW " + in + "; CREATE VIEW " + in + " AS SELECT * FROM " + in); err != nil {
 		return err
 	}
 	name := strings.ToLower(view)
@@ -330,7 +336,7 @@ func (s *session) readersOf(view string, tables [][]string) error {
 		if t.Name == name || slices.Contains(t.Reads, name) {
 			continue
 		}
-		st, _, err := s.prepare("SELECT * FROM " + quote(other[0]))
+		st, _, err := s.prepare("SELECT * FROM main." + quote(other[0]))
 		if err != nil {
 			t.Reads = append(t.Reads, name)
 			slices.Sort(t.Reads)

@@ -348,6 +348,28 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 	}
 }
 
+// TestReaders checks that finding the readers of a view works with any schema,
+// and leaves the views as they were.
+func TestReaders(t *testing.T) {
+	const views = `CREATE TABLE docs (id INTEGER PRIMARY KEY);
+CREATE VIEW json_each AS SELECT id AS key FROM docs;
+CREATE VIEW total AS SELECT count(*) AS n FROM json_each;`
+	for _, ddl := range []string{
+		views,
+		"PRAGMA journal_mode = OFF;" + views,
+		views + "PRAGMA query_only = ON;",
+		views + "CREATE TEMP TABLE json_each (key int);",
+	} {
+		s := open(t, ddl)
+		if got := fmt.Sprint(s.cat.Table("total").Reads); got != "[docs json_each]" {
+			t.Errorf("%s\ntotal reads %s", ddl, got)
+		}
+		if _, err := s.Describe(ctx, "SELECT n FROM total"); err != nil {
+			t.Errorf("%s\n%v", ddl, err)
+		}
+	}
+}
+
 // TestViews checks that a listed table cannot be read through a view that is
 // not listed, and that views on views can be used.
 func TestViews(t *testing.T) {
