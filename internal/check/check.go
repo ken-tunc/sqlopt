@@ -162,7 +162,7 @@ func (c *checker) infer(s Untyped, d *Desc) (*Desc, error) {
 			*col = schema.Column{Name: col.Name, Type: s.TypeNamed(types[i])}
 		}
 		if col.Type.DB == "" {
-			return nil, c.fail(c.q.Line, "cannot tell the type of column %s; write CAST(... AS TEXT) AS name, or another type", col.Name)
+			return nil, c.fail(c.q.Line, "cannot tell the type of column %s; write CAST(... AS TEXT) AS name, or another type (inside CAST(... AS BOOLEAN), write a comparison)", col.Name)
 		}
 		if col.Table == "" && !plainName.MatchString(col.Name) {
 			return nil, c.fail(c.q.Line, "column %s has no name; give it one with AS", col.Name)
@@ -220,17 +220,22 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 		used = slices.Concat(used, slices.Sorted(maps.Keys(seen)))
 	}
 	for _, name := range used {
+		var t schema.Table // stays empty for a CTE
+		if known := c.s.Catalog().Table(name); known != nil {
+			t = *known
+		}
 		if c.Require[name] != "" {
 			if !seen[name] {
 				return c.fail(c.q.Line, "%s is used in a way that sqlopt cannot check (it is listed under require)", name)
 			}
+			if t.Replaces {
+				return c.fail(c.q.Line, "%s has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under require); remove it there", name)
+			}
 			continue
 		}
-		if t := c.s.Catalog().Table(name); t != nil {
-			for _, r := range t.Reads {
-				if c.Require[r] != "" {
-					return c.fail(c.q.Line, "%s shows rows of %s, which is listed under require; list %s too", name, r, name)
-				}
+		for _, r := range t.Reads {
+			if c.Require[r] != "" {
+				return c.fail(c.q.Line, "%s shows rows of %s, which is listed under require; list %s too", name, r, name)
 			}
 		}
 	}

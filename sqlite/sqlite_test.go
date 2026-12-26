@@ -319,13 +319,17 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		{"SELECT u.id, CAST(max(u.docs) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.name FROM users u LIMIT 1) AS name", "-> name string"},
 		{"SELECT z.column1 AS name FROM (VALUES ((SELECT u.name FROM users u))) z", "-> name string"},
-		{"SELECT z.column1 AS name FROM (VALUES ('x'), ((SELECT u.name FROM users u))) z", "-> name string"},
+		{"SELECT z.column1 AS name FROM (VALUES ('x'), ((SELECT u.name FROM users u))) z", "cannot tell the type of column name"},
+		{"SELECT CAST(z.column1 AS TEXT) AS name FROM (VALUES ('x'), ((SELECT u.name FROM users u))) z", "-> name string"},
+		{"SELECT CAST(count(*) AS BOOLEAN) AS some FROM users u", "cannot tell the type of column some"},
+		{"SELECT CAST(count(*) > 0 AS BOOLEAN) AS some FROM users u", "-> some bool"},
 		{"SELECT u.id, count(*) over FROM users u", "-> id int64 over int64!"},
 		{"SELECT u.id, CAST((SELECT max(u.docs) over LIMIT 1) AS INTEGER) AS m FROM users u", "-> id int64 m int64"},
 		{"SELECT (SELECT u.id FROM users u) AS id, count(*) filter", "-> id int64 filter int64!"},
 		{"SELECT u.id, (SELECT v.docs FROM users v LIMIT 1) AS name, d.id AS doc FROM users u LEFT JOIN docs d ON d.id = u.docs AND d.org = :org", "int64 -> id int64 name int64 doc int64"},
 		// Writes.
 		{"INSERT INTO users (id, name, docs) VALUES (:id, :name, :docs) RETURNING *", "int64 string int64? -> id int64! docs int64 name string!"},
+		{"INSERT INTO users (id, name, docs) SELECT u.id, u.name, u.docs FROM users u RETURNING CAST(id + 1 AS INTEGER) AS next", "-> next int64"},
 		{"UPDATE users SET docs = :docs WHERE id = :id RETURNING EXISTS (SELECT 1) AS e, name", "int64? int64 -> e bool! name string!"},
 		{"INSERT INTO docs (id, org) VALUES (:id, :org) ON CONFLICT (id) DO UPDATE SET note = :note WHERE docs.org = excluded.org RETURNING id", "int64 int64 string? -> id int64!"},
 	} {
@@ -344,6 +348,28 @@ CREATE TABLE users (id int NOT NULL, docs int, name text NOT NULL);`)
 		}
 		if got != c.want && (err == nil || !strings.Contains(got, c.want)) {
 			t.Errorf("%s\ngot  %s\nwant %s", c.sql, got, c.want)
+		}
+	}
+}
+
+// TestReplaces checks tables whose writes can delete other rows.
+func TestReplaces(t *testing.T) {
+	for _, c := range []struct {
+		constraint string
+		want       bool
+	}{
+		{"UNIQUE", false},
+		{"UNIQUE ON CONFLICT IGNORE", false},
+		{"UNIQUE ON CONFLICT REPLACE", true},
+		{"UNIQUE on conflict /* * */ -- x\n replace", true},
+	} {
+		s := open(t, "CREATE TABLE docs (id INTEGER PRIMARY KEY, org int, slug text "+c.constraint+");")
+		_, err := read(s, "INSERT INTO docs (id, org, slug) VALUES (:id, :org, :slug) RETURNING id", map[string]string{"docs": "org"})
+		if got := err != nil && strings.Contains(err.Error(), "docs has ON CONFLICT REPLACE"); got != c.want || !got && err != nil {
+			t.Errorf("%s: %v", c.constraint, err)
+		}
+		if _, err := read(s, "INSERT INTO docs (id, org, slug) VALUES (:id, :org, :slug) RETURNING id", nil); err != nil {
+			t.Errorf("%s, not listed: %v", c.constraint, err)
 		}
 	}
 }

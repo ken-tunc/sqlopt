@@ -268,15 +268,32 @@ func (q *Query) ResultTypes(n int) []string {
 }
 
 // Combined reports whether rows of the result come from both sides of a UNION
-// or the like, here or in a relation that the query reads.
+// or the like, or from a VALUES list with several rows, here or in a relation
+// that the query reads.
 func (q *Query) Combined() bool {
-	return slices.ContainsFunc(q.c.arms, func(a *arm) bool { return setOps[q.c.keyword(a.lo)] && !a.condition })
+	return slices.ContainsFunc(q.c.arms, func(a *arm) bool { return !a.condition && q.c.combines(a) })
+}
+
+func (c *compiler) combines(a *arm) bool {
+	if setOps[c.keyword(a.lo)] {
+		return true
+	}
+	for _, cl := range c.clauses(a.lo, a.hi) {
+		if cl.kw == "" || cl.kw == "with" { // else INSERT INTO t VALUES ...
+			for i := range c.top(cl.body, cl.hi) {
+				if c.keyword(i) == "values" && len(c.splitComma(i+1, cl.hi)) > 1 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // results returns the select list of every side of the query. It returns nil if
 // they are not n expressions each, or if a side is not a plain SELECT.
 func (c *compiler) results(n int) (lists [][]boolItem) {
-	sides := 1
+	sides, fits := 1, true
 	for _, cl := range c.clauses(0, len(c.toks)) {
 		if setOps[cl.kw] {
 			sides++
@@ -293,14 +310,12 @@ func (c *compiler) results(n int) (lists [][]boolItem) {
 		}
 		items := c.splitComma(lo, cl.hi)
 		if cl.kw == "returning" {
-			lists, sides = nil, 1 // INSERT INTO t SELECT ... RETURNING
+			lists, sides, fits = nil, 1, true // INSERT INTO t SELECT ... RETURNING
 		}
-		if len(items) != n { // a * stands for several columns
-			return nil
-		}
+		fits = fits && len(items) == n // a * stands for several columns
 		lists = append(lists, items)
 	}
-	if len(lists) != sides { // UNION VALUES (...), UNION (SELECT ...)
+	if !fits || len(lists) != sides { // UNION VALUES (...), UNION (SELECT ...)
 		return nil
 	}
 	return lists
@@ -332,7 +347,10 @@ func (c *compiler) castType(in span) (value span, typ string) {
 
 func (c *compiler) typeOf(lo, hi int) string {
 	if in, ok := c.call("cast", lo, hi); ok {
-		_, typ := c.castType(in)
+		value, typ := c.castType(in)
+		if t := strings.ToLower(typ); (t == "boolean" || t == "bool") && !c.isTruth(value) {
+			return "" // CAST(2 AS BOOLEAN) is 2, which is no bool in Go
+		}
 		return typ
 	}
 	if _, ok := c.call("exists", lo, hi); ok {
@@ -343,6 +361,25 @@ func (c *compiler) typeOf(lo, hi int) string {
 	}
 	return ""
 }
+
+// isTruth reports whether an expression can only be 0, 1 or NULL.
+func (c *compiler) isTruth(s span) bool {
+	if s.hi-s.lo == 1 && c.toks[s.lo].kind == tParam || c.typeOf(s.lo, s.hi) == "boolean" {
+		return true
+	}
+	found := false
+	for i := range c.top(s.lo, s.hi) {
+		if c.keyword(i) == "case" { // CASE WHEN a = b THEN 2 END
+			return false
+		}
+		found = found || truths[c.toks[i].text] || truths[c.keyword(i)]
+	}
+	return found
+}
+
+// truths are the operators whose result is 0 or 1. All others bind tighter.
+var truths = set("=", "==", "<>", "!=", "<", ">", "<=", ">=",
+	"and", "or", "not", "is", "in", "like", "glob", "match", "regexp", "between", "isnull", "notnull", "true", "false")
 
 func (c *compiler) neverNull(lo, hi int) bool {
 	if !c.punct(lo+1, "(") {

@@ -415,3 +415,13 @@ func TestShadowedView(t *testing.T) {
 		t.Errorf("a view in the text was overlooked: %v", err)
 	}
 }
+
+func TestReplaces(t *testing.T) {
+	docs := catalog.Table("docs")
+	docs.Replaces = true
+	defer func() { docs.Replaces = false }()
+	f := fake{columns: id, params: []schema.Type{number}, tables: []string{"docs"}}
+	if _, err := run(t, &f, "many", "SELECT id FROM docs WHERE org = :a"); err == nil || !strings.Contains(err.Error(), "docs has ON CONFLICT REPLACE") {
+		t.Errorf("a table that deletes conflicting rows was accepted: %v", err)
+	}
+}

@@ -37,7 +37,7 @@ type session struct {
 	conn *sqlite3.Conn
 	cat  *schema.Catalog
 	// views has the names of all views. mixed are those whose rows come from
-	// both sides of a UNION or the like, directly or through another view.
+	// both sides of a UNION or the like, or from VALUES, directly or through another view.
 	views, mixed map[string]bool
 }
 
@@ -259,6 +259,7 @@ func (s *session) load(ddl string) error {
 		}
 	}
 	for _, t := range tables {
+		s.cat.Table(strings.ToLower(t[0])).Replaces = replaces.MatchString(t[2])
 		s.mixed[strings.ToLower(t[0])] = t[1] == "view" && combines.MatchString(t[2])
 	}
 	for _, t := range s.cat.Tables {
@@ -272,7 +273,11 @@ func (s *session) load(ddl string) error {
 	return nil
 }
 
-var combines = regexp.MustCompile(`(?i)\b(union|intersect|except)\b`)
+var (
+	combines = regexp.MustCompile(`(?i)\b(union|intersect|except|values)\b`)
+	// UNIQUE ON CONFLICT REPLACE turns every INSERT into INSERT OR REPLACE.
+	replaces = regexp.MustCompile(`(?is)\bconflict(\s|/\*.*?\*/|--[^\n]*\n)*replace\b`)
+)
 
 func (s *session) loadTable(original string, view bool) error {
 	name := strings.ToLower(original)

@@ -90,7 +90,8 @@ Details that are easy to miss:
   Then only pairs are checked: nothing, everything, every two fragments, and
   everything but one. The command says so each time.
 - G7 rejects `INSERT OR REPLACE` and `UPDATE OR REPLACE` on a listed table for the
-  same reason, and a listed table whose columns are renamed, as in `docs AS d(a, b)`.
+  same reason, a listed table with `ON CONFLICT REPLACE` in the schema, and one
+  whose columns are renamed, as in `docs AS d(a, b)`.
 - As a second line of defense, the name of a listed table, or of a CTE with markers,
   after FROM, JOIN, UPDATE or INTO is an error if it was not read as a table there.
 - When sqlopt cannot tell, it rejects.
@@ -143,7 +144,10 @@ accepts more than other databases.
   another type.
 - A result column that is not a column of a table needs `CAST(... AS type) AS name`.
   `count` and `EXISTS` are known. After a UNION every column needs a CAST on both
-  sides, because SQLite names the origin of one side only.
+  sides, because SQLite names the origin of one side only. The same goes for a
+  VALUES list with several rows.
+- `CAST(x AS BOOLEAN)` leaves a 2 as it is, which Go cannot read as a bool. For a
+  result column write a comparison inside: `CAST(x <> 0 AS BOOLEAN)`.
 - Declared types that are supported: `INTEGER`, `INT`, `BIGINT`, `SMALLINT` and
   `TINYINT` (all `int64`), `TEXT`, `VARCHAR` and `CHAR`, `REAL`, `DOUBLE` and
   `FLOAT`, `BLOB`, `BOOLEAN`. There is none for dates or decimals: SQLite stores
@@ -158,6 +162,9 @@ accepts more than other databases.
 - Names ignore case, in quotes too, and become small letters. Use `created_at`
   rather than `createdAt`. Text in double quotes is always a name.
 - SQLite stores NaN as NULL. The driver returns nil for an empty blob.
+- Declare text keys as TEXT. In a VARCHAR or CHAR column the driver turns text that
+  looks like an RFC 3339 time into a time, and reading it into the Go type of the
+  key is an error.
 
 ## Imports
 
