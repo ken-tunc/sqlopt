@@ -338,9 +338,35 @@ func Exec(ctx context.Context, s *State) (int64, error) {
 	return res.RowsAffected()
 }
 
+// TxOptions combines the options of one transaction; known says what each means.
+// Two different isolation levels are an error, because dropping either could
+// drop a guarantee that the caller relies on.
+func TxOptions[T ~string](options []T, known map[T]sql.TxOptions) (*sql.TxOptions, error) {
+	var out sql.TxOptions
+	var level T
+	for _, name := range options {
+		o, ok := known[name]
+		if !ok {
+			return nil, fmt.Errorf("sqlopt: %q is not a transaction option", string(name))
+		}
+		if o.Isolation != sql.LevelDefault {
+			if level != "" && level != name {
+				return nil, fmt.Errorf("sqlopt: a transaction cannot be both %s and %s", level, name)
+			}
+			level, out.Isolation = name, o.Isolation
+		}
+		out.ReadOnly = out.ReadOnly || o.ReadOnly
+	}
+	return &out, nil
+}
+
+// anew marks the context of a call that must not use a statement prepared before.
+type anew struct{}
+
 // Check prepares every query with all of its fragments. It fails if the
 // schema of the database is not the one the code was generated for.
 func Check(ctx context.Context, db *sql.DB, qs []*Query) error {
+	ctx = context.WithValue(ctx, anew{}, anew{})
 	var errs []error
 	for _, q := range qs {
 		on, order := make([]bool, len(q.Frags)), []Pick{}

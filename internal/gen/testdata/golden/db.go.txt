@@ -50,9 +50,13 @@ func (db *DB) Check(ctx context.Context) error {
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back
-// otherwise.
-func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := db.pool.BeginTx(ctx, nil)
+// otherwise. Without options, the defaults of the database apply.
+func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) error {
+	opts, err := rt.TxOptions(options, txOptions)
+	if err != nil {
+		return err
+	}
+	tx, err := db.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -61,4 +65,23 @@ func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// TxOption is a setting for one transaction, passed to DB.Tx. It is one of the
+// constants below; anything else is an error before the transaction starts.
+type TxOption string
+
+// Every TxOption there is.
+const (
+	// ReadOnly is one
+	// of two.
+	ReadOnly TxOption = "ReadOnly"
+
+	// Serializable is the other.
+	Serializable TxOption = "Serializable"
+)
+
+var txOptions = map[TxOption]sql.TxOptions{
+	ReadOnly:     {ReadOnly: true},
+	Serializable: {Isolation: sql.LevelSerializable},
 }

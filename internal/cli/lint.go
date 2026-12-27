@@ -29,9 +29,9 @@ type goImport struct {
 	path string
 }
 
-// lint rejects imports with which hand-written Go could run SQL. Files are
-// read whatever their build tags are.
-func lint(cfg *Config, driverModule string) error {
+// lint rejects imports with which hand-written Go could run SQL, reading files
+// whatever their build tags are, and queries that miss their transaction.
+func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 	root, module, err := findModule(cfg.dir)
 	if err != nil {
 		return err
@@ -77,7 +77,7 @@ func lint(cfg *Config, driverModule string) error {
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed: %s; if it is harmless, list it under allow_imports", im.at, im.path, why))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, lintTx(cfg, root, skip, imports, stdout))...)
 }
 
 // within reports whether path is the package or module, or below it.

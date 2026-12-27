@@ -295,6 +295,14 @@ accepts more than other databases.
 - Declare text keys as TEXT. In a VARCHAR or CHAR column the driver turns text that
   looks like an RFC 3339 time into a time, and reading it into the Go type of the
   key is an error.
+- The generated code keeps prepared statements, because the driver compiles the text of
+  every call again. Each connection keeps the 100 texts it used last, also those from
+  transactions, which takes 1 to 2 MB in SQLite if all are in use. They are closed with
+  the connection. This needs version 0.38.1 of the driver or later; with an older one,
+  `Open` is an error.
+- After the schema has changed, SQLite compiles a kept statement again by itself. If
+  `SELECT *` has more or fewer columns than before, the query is an error. `db.Check` always
+  compiles.
 
 ## Imports
 
@@ -310,6 +318,67 @@ files with build tags included. Outside the generated package it rejects:
 packages. Code that starts `psql`, speaks the network protocol of the database, or
 opens an SQLite file with a library that does not use `database/sql` is not
 detected.
+
+## Transactions
+
+`db.Tx(ctx, fn, options...)` commits if `fn` returns nil and rolls back otherwise. Without
+options the defaults of the database apply. An option is a generated constant, and only what
+the database supports is generated:
+
+| PostgreSQL | |
+|---|---|
+| `gen.ReadOnly` | changing rows is an error |
+| `gen.ReadCommitted` | every query sees what was committed before it started |
+| `gen.RepeatableRead` | all queries see the same state |
+| `gen.Serializable` | the result is that of running the transactions one after the other, if all of them use it |
+
+| SQLite | |
+|---|---|
+| `gen.ReadOnly` | every write is an error; alone, it never takes the lock for writing |
+| `gen.Immediate` | takes the lock for writing at the start; the default, unless the DSN sets `_txlock` |
+| `gen.Exclusive` | also keeps others from reading, except in WAL mode |
+
+- `ReadOnly` can be combined with one of the others. Two different others, or a text that is
+  no option, are an error before the transaction starts.
+- The names for SQLite are its own. Its transactions are always serializable; what can be
+  chosen is when they lock the database.
+- There is no `READ UNCOMMITTED`: PostgreSQL accepts it, but runs `READ COMMITTED`.
+- With `RepeatableRead` and `Serializable`, a query or the commit can fail with SQLSTATE 40001,
+  because of what another transaction did. sqlopt does not run `fn` again by itself, since `fn`
+  may do more than run queries. To recognise the error without importing the driver, use
+  `errors.As` with an `interface{ SQLState() string }`.
+- `ReadOnly` on PostgreSQL still allows what PostgreSQL allows in a `READ ONLY` transaction, such
+  as writing to temporary tables and taking advisory locks.
+
+`DB` and `Tx` have the same query methods, so `db.UpdateDoc(...)` compiles inside the
+callback of `db.Tx`, but runs outside the transaction. `lint` reads every function
+with a parameter of type `*Tx`: callbacks, however they reach `db.Tx`, and named
+functions and methods. In them it rejects
+
+- any use of a `DB`, also as a field, embedded in another type, or for a nested
+  `db.Tx`;
+- `*Queries`, queries that have not run yet, and other transactions, unless they are
+  made inside the function. The result of a call counts as made inside if the call
+  uses a variable of the function that can hold a transaction.
+
+`tx`, and passing `&tx.Queries` to a shared function, are accepted. There is no way to
+turn the rule off for one place. What must survive a rollback, such as an audit record,
+is best written before or after the transaction, outside the callback.
+
+Not detected:
+
+- a function without a `*Tx` parameter that uses a `DB` itself: `s.load(ctx)` inside a
+  callback is accepted, although `load` may use `s.db`;
+- calls through an interface or a function value from outside that hide the `DB` and
+  return only results;
+- `*Queries` in a struct from outside that is copied to a variable first:
+  `r := s.repo; r.GetDoc(...)`. A `DB` is found there too.
+
+This check needs types. The module and its tests must compile, with a Go version no
+newer than the one that sqlopt was built with. `lint` sees only the files that belong to
+the build on this platform, and names each other file that imports the generated package.
+Set build tags in `GOFLAGS`, for example `GOFLAGS=-tags=integration`, to read files that
+need them. Directories in `allow_dirs` are exempt here as well.
 
 ## Properties
 
@@ -386,6 +455,13 @@ What to know about the theorems on whole queries:
 - Random ranges, also empty ones and those without bounds, are sent and read in sessions
   with different settings for `TimeZone` and `DateStyle`. `lower()`, `upper()` and similar
   functions have to confirm what PostgreSQL has stored.
+- Two transactions run against each other for every option, on databases with different
+  defaults: what one sees of the other, which writes fail, and which locks are held.
+- Random calls, transactions and changes of the schema run on two SQLite databases, one with
+  kept statements and one with a new connection for each call. The results must be equal,
+  and no kept statement may hold a lock.
+- Random callbacks run, and what their queries ran on is compared with what `lint`
+  reports.
 - Go code that must not compile is compiled, and has to fail for the right reason.
 - `make fuzz` feeds arbitrary text: no crash, no endless loop, no lost token.
 - `make mutate` breaks the code in one place at a time. The tests must notice

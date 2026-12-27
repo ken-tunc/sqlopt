@@ -70,7 +70,8 @@ const usage = `usage: %s gen|check|lint [sqlopt.json]
 
   gen    check the queries against the database and write the Go code
   check  do the same, but only compare the code with what is there; also lint
-  lint   find imports with which Go code could run SQL itself
+  lint   find imports with which Go code could run SQL itself, and queries that
+         run outside a transaction although they are written inside one
 `
 
 // Main runs the command and returns the exit status.
@@ -97,7 +98,7 @@ func run(ctx context.Context, d check.Dialect, command, file string, stdout io.W
 	}
 	_, _, driver := d.Driver()
 	if command == "lint" {
-		return lint(cfg, driver)
+		return lint(cfg, driver, stdout)
 	}
 	files, err := build(ctx, cfg, d, stdout)
 	if err != nil {
@@ -105,7 +106,7 @@ func run(ctx context.Context, d check.Dialect, command, file string, stdout io.W
 	}
 	out := filepath.Join(cfg.dir, cfg.Out)
 	if command == "check" {
-		return errors.Join(compare(out, files), lint(cfg, driver))
+		return errors.Join(compare(out, files), lint(cfg, driver, stdout))
 	}
 	return write(out, files)
 }
@@ -143,6 +144,8 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 	}
 	name, pkg, _ := d.Driver()
 	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: name, DriverPkg: pkg, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids, Docs: docs}
+	in.TxOptions = d.TxOptions()
+	in.Reuse = d.ReuseStatements()
 	opt := check.Options{Placeholder: d.Placeholder(), Require: cfg.Require, IDs: ids, Docs: docs, Sampled: cfg.Sampled}
 	files, err := queryFiles(filepath.Join(cfg.dir, cfg.Queries))
 	if err != nil {

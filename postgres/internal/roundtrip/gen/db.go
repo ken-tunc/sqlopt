@@ -50,9 +50,13 @@ func (db *DB) Check(ctx context.Context) error {
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back
-// otherwise.
-func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := db.pool.BeginTx(ctx, nil)
+// otherwise. Without options, the defaults of the database apply.
+func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) error {
+	opts, err := rt.TxOptions(options, txOptions)
+	if err != nil {
+		return err
+	}
+	tx, err := db.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -61,4 +65,36 @@ func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// TxOption is a setting for one transaction, passed to DB.Tx. It is one of the
+// constants below; anything else is an error before the transaction starts.
+type TxOption string
+
+// Every TxOption there is.
+const (
+	// ReadOnly makes the database refuse to change rows.
+	ReadOnly TxOption = "ReadOnly"
+
+	// ReadCommitted lets every query see what was committed before that query
+	// started. It is the default, unless the database is configured otherwise.
+	ReadCommitted TxOption = "ReadCommitted"
+
+	// RepeatableRead lets all queries see the same state of the database. Changing
+	// a row that another transaction has changed since is an error with SQLSTATE
+	// 40001; run the whole transaction again.
+	RepeatableRead TxOption = "RepeatableRead"
+
+	// Serializable gives the result of running transactions one after the other, as
+	// long as all of them use it. If that fails, any query or the commit returns an
+	// error with SQLSTATE 40001; run the whole transaction again. Do not use what was
+	// read before DB.Tx has returned nil.
+	Serializable TxOption = "Serializable"
+)
+
+var txOptions = map[TxOption]sql.TxOptions{
+	ReadOnly:       {ReadOnly: true},
+	ReadCommitted:  {Isolation: sql.LevelReadCommitted},
+	RepeatableRead: {Isolation: sql.LevelRepeatableRead},
+	Serializable:   {Isolation: sql.LevelSerializable},
 }

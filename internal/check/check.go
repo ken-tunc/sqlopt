@@ -15,6 +15,13 @@ import (
 	"github.com/ken-tunc/sqlopt/internal/schema"
 )
 
+// TxOption is a setting of a transaction that the database supports.
+type TxOption struct {
+	Name  string // Go constant
+	Value string // fields of sql.TxOptions
+	Doc   string // comment of the constant, which starts with its name
+}
+
 // Dialect is everything that differs between databases. Implementations live
 // in their own modules, so that a user depends on one driver only.
 type Dialect interface {
@@ -23,6 +30,11 @@ type Dialect interface {
 	// Driver is the database/sql driver name, the package that registers it
 	// and the module it belongs to.
 	Driver() (name, pkg, module string)
+	// TxOptions returns what a transaction can be asked for.
+	TxOptions() []TxOption
+	// ReuseStatements reports whether the generated code must keep prepared
+	// statements, because the driver does not.
+	ReuseStatements() bool
 	// Open creates an empty scratch database and applies the schema.
 	Open(ctx context.Context, ddl string) (Session, error)
 }

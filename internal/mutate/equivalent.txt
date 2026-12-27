@@ -42,7 +42,11 @@ query/facts.go returnsWritten: literal 0 + 1 # only the last clause matters
 query/facts.go returnsWritten: i < last.hi => <= # nothing follows the last clause
 query/facts.go fromSubquery: lo < a.lo => <= # a statement never starts at the parenthesis around it
 query/facts.go fromSubquery: a.lo < c.match[lo] => <= # a statement never starts at a closing parenthesis
+txuse/txuse.go usesLocal: c.lo <= v.Pos() => < # a function does not start with a variable
+txuse/txuse.go usesLocal: v.Pos() < c.hi => <= # a function ends with a brace, which separates it from the next variable
+rt/reuse.go Close: other.used < oldest.used => <= # no two statements have the same clock
 query/facts.go column: lo >= a.conflicts[0].lo => > # the first token is the word CONFLICT, not a column
 cli/json.go findTypes: remove pkgs[t.Import] = p # reading a package again only takes longer
 rt/range.go text: literal 1 + 1 (3) # only the order of the ranks matters
 rt/range.go text: literal 2 + 1 # only the order of the ranks matters
+cli/tx.go findTx: continue => break # the main function of a test is the only file of its package
