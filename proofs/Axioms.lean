@@ -1,5 +1,6 @@
 import Query
 import Nulls
+import Injection
 /-! The theorems that SPEC.md relies on. CI compares the output with
 axioms.expected: a `sorry` or a new axiom fails the build. -/
 #print axioms Spec.required_holds
@@ -20,3 +21,7 @@ axioms.expected: a `sorry` or a new axiom fails the build. -/
 #print axioms Nulls.Query.never_null
 #print axioms Nulls.From.filled
 #print axioms Nulls.flagged_for_a_reason
+#print axioms Injection.same_text
+#print axioms Injection.known_texts
+#print axioms Injection.only_placeholders
+#print axioms Injection.not_injectable

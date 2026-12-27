@@ -157,3 +157,23 @@ FROM range_lists WHERE id = :id;
 
 -- name: FreeTime :one
 SELECT coalesce(range_agg(a_tstzrange), '{}') AS all_ranges, range_agg(a_tstzrange) FILTER (WHERE FALSE) AS none FROM ranges;
+
+-- name: Received :many
+-- The text of this query, as PostgreSQL has received it, and some of the values.
+SELECT current_query() AS sql, :text::text AS text, :list::text[] AS list
+FROM required r
+WHERE r.a_text <> :other
+  -- @opt Like
+  AND r.a_text NOT LIKE :like
+  AND (
+    -- @opt Mood
+    r.a_mood <> :mood
+    -- @opt Always
+    OR r.a_text <> :always
+  )
+ORDER BY
+  -- @sort Text
+  coalesce(r.a_text, :sorted),
+  -- @sort ID
+  r.id
+LIMIT :limit;
