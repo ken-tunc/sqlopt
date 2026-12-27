@@ -22,6 +22,7 @@ var ctx = context.Background()
 type fake struct {
 	closeErr error
 	guarded  bool // docs has row-level security
+	simple   bool // does not keep statements, so any driver will do
 }
 
 func (fake) Lex() query.LexOptions { return query.LexOptions{} }
@@ -34,7 +35,7 @@ func (fake) TxOptions() []check.TxOption {
 	return []check.TxOption{{Name: "Careful", Value: "ReadOnly: true", Doc: "Careful is an option."}}
 }
 
-func (fake) ReuseStatements() bool { return true }
+func (f fake) ReuseStatements() bool { return !f.simple }
 
 func (f fake) Open(_ context.Context, ddl string) (check.Session, error) {
 	if ddl == "bad" {
@@ -202,6 +203,10 @@ func TestErrors(t *testing.T) {
 		{"no JSON", map[string]string{"sqlopt.json": "{"}, "sqlopt.json: "},
 		{"unknown setting", map[string]string{"sqlopt.json": config + `, "requires": {}}`}, `unknown field "requires"`},
 		{"missing setting", map[string]string{"sqlopt.json": `{"schema": "a", "queries": "b", "out": "c", "package": "d"}`}, `"import" is missing`},
+		{"driver without import", map[string]string{"sqlopt.json": config + `, "driver": {"name": "wrapped"}}`}, `sqlopt.json: "driver" needs a "name" and an "import"`},
+		{"driver without name", map[string]string{"sqlopt.json": config + `, "driver": {"import": "example.com/x"}}`}, `"driver" needs a "name"`},
+		{"unknown setting of the driver", map[string]string{"sqlopt.json": config + `, "driver": {"name": "a", "import": "b", "dsn": "c"}}`}, `unknown field "dsn"`},
+		{"driver that cannot be replaced", map[string]string{"sqlopt.json": config + `, "driver": {"name": "a", "import": "b"}}`}, `sqlopt.json: "driver" cannot be set for this database; the generated code works with example.com/fake/stdlib only`},
 		{"no schema", map[string]string{"sqlopt.json": strings.Replace(config, "schema.sql", "x.sql", 1) + "}"}, "x.sql: no such file"},
 		{"bad schema", map[string]string{"schema.sql": "bad"}, "schema.sql: syntax error"},
 		{"no queries", map[string]string{"sqlopt.json": strings.Replace(config, `"sql"`, `"nosql"`, 1) + "}"}, "nosql: no such file"},
@@ -400,6 +405,108 @@ replace (
 	os.Remove(filepath.Join(dir, "go.mod"))
 	if status, _, errs := sqlopt(dir, "lint"); status != 1 || !strings.Contains(errs, "go.mod") {
 		t.Error(status, errs)
+	}
+}
+
+// TestDriver replaces the driver with a wrapper in another module, which has a
+// part that also hands out connections.
+func TestDriver(t *testing.T) {
+	dir := project(t, map[string]string{
+		"sqlopt.json": config + `, "driver": {"name": "wrapped", "import": "example.com/wrap/driver"}, "allow_imports": ["example.com/core/ok", "example.com/core/errs"]}`,
+		"go.mod": `module example.com/app
+
+go 1.27
+
+require (
+	example.com/core v0.0.0
+	example.com/fake v0.0.0
+	example.com/wrap v0.0.0
+)
+
+replace (
+	example.com/core => ./third/core
+	example.com/fake => ./third/fake
+	example.com/wrap => ./third/wrap
+)
+`,
+		"third/fake/go.mod":        "module example.com/fake\n",
+		"third/fake/conn/conn.go":  "package conn\n",
+		"third/wrap/go.mod":        "module example.com/wrap\n",
+		"third/wrap/driver/x.go":   "package driver\n\nimport (\n\t_ \"database/sql\"\n\t_ \"example.com/core/open\"\n)\n",
+		"third/wrap/driver/y/y.go": "package y\n",
+		"third/wrap/other/x.go":    "package other\n\nimport _ \"example.com/core/names\"\n",
+		"third/core/go.mod":        "module example.com/core\n",
+		"third/core/open/x.go":     "package open\n\nimport (\n\t_ \"example.com/core/conns\"\n\t_ \"example.com/core/errs\"\n\t_ \"example.com/core/names\"\n)\n",
+		"third/core/errs/x.go":     "package errs\n\nimport _ \"database/sql/driver\"\n",
+		"third/core/conns/x.go":    "package conns\n\nimport _ \"database/sql/driver\"\n",
+		"third/core/names/x.go":    "package names\n",
+		"third/core/uuid/x.go":     "package uuid\n\nimport _ \"database/sql/driver\"\n",
+		"third/core/user/x.go":     "package user\n\nimport (\n\t_ \"os\"\n\t_ \"example.com/core/open\"\n)\n",
+		"third/core/both/x.go":     "package both\n\nimport (\n\t_ \"example.com/core/open\"\n\t_ \"example.com/core/user\"\n)\n",
+		"third/core/sql/x.go":      "package sql\n\nimport _ \"database/sql\"\n",
+		"third/core/deep/x.go":     "package deep\n\nimport _ \"example.com/core/user\"\n",
+		"third/core/ok/x.go":       "package ok\n\nimport _ \"example.com/core/open\"\n",
+		"a.go":                     "package app\n\nimport _ \"example.com/app/gen\"\n",
+	})
+	run := func(command string) (int, string) {
+		var out bytes.Buffer
+		status := Main(ctx, fake{simple: true}, []string{"sqlopt-fake", command, filepath.Join(dir, "sqlopt.json")}, &out, &out)
+		return status, out.String()
+	}
+	for _, command := range []string{"gen", "check"} {
+		if status, out := run(command); status != 0 {
+			t.Fatal(command, out)
+		}
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "gen/db.go"))
+	if err != nil || !strings.Contains(string(src), `_ "example.com/wrap/driver"`) || !strings.Contains(string(src), `sql.Open("wrapped", dsn)`) || strings.Contains(string(src), "example.com/fake") {
+		t.Error(err, string(src))
+	}
+	for _, c := range []struct{ path, want string }{ // want is "" for what is allowed
+		{"example.com/wrap/driver", "it is the database driver"},
+		{"example.com/wrap/driver/y", "it is the database driver"},
+		{"example.com/fake/conn", "it is the database driver"},
+		{"example.com/core/open", "it is a part of the database driver;"},
+		{"example.com/core/conns", "it is a part of the database driver;"},
+		{"example.com/core/user", "it uses the database driver through example.com/core/open;"},
+		{"example.com/core/deep", "it uses the database driver through example.com/core/user;"},
+		{"example.com/core/both", "it uses the database driver through example.com/core/open;"},
+		{"example.com/core/sql", "it uses database/sql;"},
+		{"example.com/core/names", ""},
+		{"example.com/core/uuid", ""},
+		{"example.com/core/ok", ""},
+		{"example.com/wrap/other", ""},
+	} {
+		put(t, dir, "x.go", "package app\n\nimport _ \""+c.path+"\"\n")
+		status, out := run("lint")
+		if c.want == "" && status != 0 || c.want != "" && (status != 1 || !strings.Contains(out, "import of "+c.path+" is not allowed") || !strings.Contains(out, c.want)) {
+			t.Errorf("%s: %d %s", c.path, status, out)
+		}
+	}
+	// A part of the driver that is allowed stays so next to an import that is examined.
+	put(t, dir, "x.go", "package app\n\nimport (\n\t_ \"example.com/core/errs\"\n\t_ \"example.com/core/names\"\n)\n")
+	if status, out := run("lint"); status != 0 {
+		t.Error(status, out)
+	}
+}
+
+// TestOwnDriver has the driver in the module of the application.
+func TestOwnDriver(t *testing.T) {
+	for _, c := range []struct {
+		allow string
+		want  int
+	}{{"", 1}, {`, "allow_imports": ["example.com/app/wrapped"]`, 0}} {
+		dir := project(t, map[string]string{
+			"sqlopt.json":    config + `, "driver": {"name": "wrapped", "import": "example.com/app/wrapped"}, "allow_dirs": ["wrapped"]` + c.allow + `}`,
+			"wrapped/x.go":   "package wrapped\n\nimport _ \"database/sql/driver\"\n",
+			"wrapped/y/y.go": "package y\n",
+			"a.go":           "package app\n\nimport (\n\t_ \"example.com/app/wrapped\"\n\t_ \"example.com/app/wrapped/y\"\n)\n",
+		})
+		var out bytes.Buffer
+		status := Main(ctx, fake{simple: true}, []string{"sqlopt-fake", "lint", filepath.Join(dir, "sqlopt.json")}, &out, &out)
+		if status != c.want || strings.Contains(out.String(), "import of example.com/app/wrapped is not allowed; it is the database driver") != (c.want == 1) || strings.Contains(out.String(), "wrapped/y") {
+			t.Errorf("%q: %d %s", c.allow, status, &out)
+		}
 	}
 }
 

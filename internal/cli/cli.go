@@ -31,6 +31,9 @@ type Config struct {
 	Package string `json:"package"` // its name
 	Import  string `json:"import"`  // its import path
 
+	// Driver replaces the database/sql driver of the generated code.
+	Driver *Driver `json:"driver"`
+
 	// Require maps a table to the column that every use of it must compare
 	// with a value, such as the tenant.
 	Require map[string]string `json:"require"`
@@ -54,6 +57,13 @@ type Config struct {
 	dir string
 }
 
+// Driver is a database/sql driver that takes and returns the same values as the
+// usual one, such as a wrapper around it.
+type Driver struct {
+	Name   string `json:"name"`   // for sql.Open
+	Import string `json:"import"` // package that registers it
+}
+
 func load(file string) (*Config, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -69,6 +79,9 @@ func load(file string) (*Config, error) {
 		if v == "" {
 			return nil, fmt.Errorf("%s: %q is missing", file, name)
 		}
+	}
+	if c.Driver != nil && (c.Driver.Name == "" || c.Driver.Import == "") {
+		return nil, fmt.Errorf("%s: \"driver\" needs a \"name\" and an \"import\"", file)
 	}
 	return c, nil
 }
@@ -117,9 +130,14 @@ func run(ctx context.Context, d check.Dialect, command, file string, stdout io.W
 	if err != nil {
 		return err
 	}
-	_, _, driver := d.Driver()
+	name, pkg, module := d.Driver()
+	if cfg.Driver == nil {
+		cfg.Driver = &Driver{Name: name, Import: pkg}
+	} else if d.ReuseStatements() { // which needs to know how the driver works
+		return fmt.Errorf("%s: \"driver\" cannot be set for this database; the generated code works with %s only", file, pkg)
+	}
 	if command == "lint" {
-		return lint(cfg, driver, stdout)
+		return lint(cfg, module, stdout)
 	}
 	files, err := build(ctx, cfg, d, stdout)
 	if err != nil {
@@ -127,7 +145,7 @@ func run(ctx context.Context, d check.Dialect, command, file string, stdout io.W
 	}
 	out := filepath.Join(cfg.dir, cfg.Out)
 	if command == "check" {
-		return errors.Join(compare(out, files), lint(cfg, driver, stdout))
+		return errors.Join(compare(out, files), lint(cfg, module, stdout))
 	}
 	return write(out, files)
 }
@@ -167,8 +185,7 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 	if err := findTypes(cfg, docs); err != nil {
 		return nil, err
 	}
-	name, pkg, _ := d.Driver()
-	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: name, DriverPkg: pkg, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids, Docs: docs}
+	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: cfg.Driver.Name, DriverPkg: cfg.Driver.Import, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids, Docs: docs}
 	in.TxOptions = d.TxOptions()
 	in.Reuse = d.ReuseStatements()
 	for _, name := range slices.Sorted(maps.Keys(classes.Guarded)) {

@@ -111,6 +111,7 @@ jobs:
           go-version: stable
           cache: false
       - run: make postgres
+      - run: make awssql
       - name: The driver is the only dependency
         run: |
           for dir in postgres examples/postgres; do

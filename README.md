@@ -96,6 +96,7 @@ go get -tool github.com/ken-tunc/sqlopt/postgres/cmd/sqlopt-postgres@latest
 | `shared` | tables that belong to no tenant; `["*"]` if the application has no tenants |
 | `types` | Go types for keys that have no foreign key |
 | `json` | Go types for JSON columns, such as `"documents.meta": "example.com/app/docmeta.Meta"` |
+| `driver` | PostgreSQL: another `database/sql` driver around pgx, see below |
 | `sampled` | queries with too many combinations to check them all |
 | `allow_dirs`, `allow_imports` | exceptions from `lint`, which looks for code that bypasses sqlopt or its own transaction, queries that never run and ignored errors |
 
@@ -112,6 +113,17 @@ removes afterwards. sqlopt and the code it writes need Go 1.27 or later.
 For SQLite, use `github.com/ken-tunc/sqlopt/sqlite/cmd/sqlopt-sqlite`. It needs no server and
 no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
 [SPEC.md](SPEC.md#sqlite) has the details.
+
+The generated code opens PostgreSQL with pgx. `driver` replaces it with a driver that wraps
+pgx, such as the [AWS Advanced Go Wrapper](https://github.com/aws/aws-advanced-go-wrapper)
+for failover in Aurora:
+
+```json
+"driver": {"name": "awssql-pgx", "import": "github.com/aws/aws-advanced-go-wrapper/pgx-driver"}
+```
+
+`name` is the name for `sql.Open`, and `import` the package that registers it. Add that
+module to yours with `go get`. [SPEC.md](SPEC.md#other-drivers) says what to know about it.
 
 Every table must be under `require`, `through` or `shared`, so that a new one cannot be
 forgotten. Tables that PostgreSQL protects with row-level security need no entry and no
@@ -176,6 +188,7 @@ make mutate-sqlite
 # With SQLOPT_DSN set:
 make postgres         # everything that needs a database, and the example
 make mutate-postgres
+make awssql           # the generated code on the AWS wrapper
 make -j3 cover        # coverage of all modules together, as in the comment on a PR
 make generate         # after changing the generator
 ```

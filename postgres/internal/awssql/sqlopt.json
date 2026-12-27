@@ -1,0 +1,13 @@
+{
+  "schema": "schema.sql",
+  "queries": "queries",
+  "out": "gen",
+  "package": "gen",
+  "import": "github.com/ken-tunc/sqlopt/postgres/internal/awssql/gen",
+  "driver": {
+    "name": "awssql-pgx",
+    "import": "github.com/aws/aws-advanced-go-wrapper/pgx-driver"
+  },
+  "shared": ["*"],
+  "allow_dirs": ["."]
+}
