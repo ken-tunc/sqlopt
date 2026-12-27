@@ -50,6 +50,7 @@ func TestPermissions(t *testing.T) { property.Permissions(t, opener(t)) }
 func TestWhole(t *testing.T)       { property.Whole(t, opener(t)) }
 func TestSmall(t *testing.T)       { property.Small(t, opener) }
 func TestWrites(t *testing.T)      { property.Writes(t, opener) }
+func TestFilters(t *testing.T)     { property.Filters(t, opener(t)) }
 
 func open(t *testing.T, ddl string) *session {
 	t.Helper()

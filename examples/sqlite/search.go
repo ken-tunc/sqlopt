@@ -40,6 +40,9 @@ func Search(ctx context.Context, db *gen.DB, v Viewer, f Filter) ([]gen.Document
 			q.OrderBy(in.Sort.AddedAt.Desc())
 		}
 	}
+	if f.Title == "" && f.Folder == nil {
+		q.Everything() // else a filter that is forgotten above is an error
+	}
 	q.OrderBy(q.Sort.Title.Asc())
 	return q.All(ctx)
 }

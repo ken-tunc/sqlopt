@@ -307,6 +307,7 @@ func TestRejects(t *testing.T) {
 		{"G3 below an ORDER BY item", sql(docs, "ORDER BY (SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1)),", "@sort B", "d.x"), "inside NOT"},
 		{"G3 below a sort key", sql(docs, "ORDER BY", "@sort B", "(SELECT 1 WHERE NOT (", "@opt A", "d.a = 1 OR d.b = 1))"), "inside NOT"},
 		{"reserved name One", sql(docs, "@opt One", "AND d.x = 1"), "reserved"},
+		{"reserved name Everything", sql(docs, "@opt Everything", "AND d.x = 1"), "reserved"},
 		{"reserved name Exec", sql(docs, "@opt Exec", "AND d.x = 1"), "reserved"},
 		{"reserved name OrderBy", sql(docs, "@opt OrderBy", "AND d.x = 1"), "reserved"},
 		{"reserved name Sort", sql(docs, "@opt Sort", "AND d.x = 1"), "reserved"},

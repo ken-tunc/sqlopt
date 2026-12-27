@@ -143,6 +143,13 @@ func TestSearchAgainstModel(t *testing.T) {
 				q.Everyone()
 			}
 
+			if !has(0) && !has(1) && !has(2) && !has(3) {
+				if _, err := q.All(ctx); err == nil || !strings.Contains(err.Error(), "no filter was chosen") {
+					t.Fatalf("mask %d: %v", mask, err)
+				}
+				q.Everything()
+			}
+
 			type cmp func(a, b gen.Document) int
 			var cmps []cmp
 			keys := []int{0, 1, 2}
@@ -240,8 +247,27 @@ func TestSafety(t *testing.T) {
 	w := seed(t, db, rand.New(rand.NewSource(2)), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
 	t.Run("no permission selected gives no rows", func(t *testing.T) {
-		if got := must(db.SearchDocs(1, 1, 100).All(ctx)); len(got) != 0 {
+		q := db.SearchDocs(1, 1, 100)
+		q.Everything()
+		if got := must(q.All(ctx)); len(got) != 0 {
 			t.Fatalf("%d rows", len(got))
+		}
+	})
+	t.Run("a forgotten filter archives nothing", func(t *testing.T) {
+		archived := func() (n int) {
+			for _, d := range must(db.AllDocs(1).All(ctx)) {
+				if d.Status == gen.DocStatusArchived {
+					n++
+				}
+			}
+			return n
+		}
+		before := archived()
+		if n, err := db.ArchiveDocs(1).Exec(ctx); err == nil || !strings.Contains(err.Error(), "select one of OwnedBy, NotTouchedSince") {
+			t.Fatalf("%d rows, %v", n, err)
+		}
+		if after := archived(); after != before {
+			t.Fatalf("%d documents are archived, %d before", after, before)
 		}
 	})
 	t.Run("values are never SQL", func(t *testing.T) {

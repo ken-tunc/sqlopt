@@ -87,6 +87,13 @@ func (q *%s) OrderBy(orders ...%s) {
 
 `, t, w.orderType())
 	}
+	if len(w.r.Filters()) > 0 {
+		w.f(`// Everything lets the query run without any of its filters. Those that are
+// chosen still apply, and so does what is always there.
+func (q *%s) Everything() { q.s.Everything() }
+
+`, t)
+	}
 	switch w.r.Kind {
 	case "exec":
 		w.f("// Exec runs the statement and returns the number of affected rows.\nfunc (q *%s) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }\n\n", t)
@@ -307,7 +314,15 @@ func goQuery(q *rt.Query) string {
 		}
 		b.WriteString("},\n")
 	}
-	b.WriteString("},\nBody: ")
+	b.WriteString("},\n")
+	if len(q.Filters) > 0 {
+		b.WriteString("Filters: [][]int{")
+		for _, list := range q.Filters {
+			b.WriteString("{" + strings.Trim(strings.ReplaceAll(fmt.Sprint(list), " ", ", "), "[]") + "},")
+		}
+		b.WriteString("},\n")
+	}
+	b.WriteString("Body: ")
 	goNodes(&b, q.Body)
 	b.WriteString(",\n}")
 	return b.String()

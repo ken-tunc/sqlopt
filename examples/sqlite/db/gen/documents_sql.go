@@ -28,6 +28,7 @@ var querySearchDocs = &rt.Query{
 		{Name: "DueAt", Sort: true},
 		{Name: "AddedAt", Parent: 1, Sort: true},
 	},
+	Filters: [][]int{{1, 2, 3, 4}},
 	Body: []rt.Node{
 		{Kind: rt.Text, Text: "\nSELECT d.*\nFROM documents d"},
 		{Kind: rt.Opt, Frag: 1, Nodes: []rt.Node{
@@ -226,6 +227,10 @@ func (q *SearchDocsQuery) OrderBy(orders ...SearchDocsOrder) {
 	}
 }
 
+// Everything lets the query run without any of its filters. Those that are
+// chosen still apply, and so does what is always there.
+func (q *SearchDocsQuery) Everything() { q.s.Everything() }
+
 // All runs the query and returns every row.
 func (q *SearchDocsQuery) All(ctx context.Context) ([]Document, error) {
 	return rt.All(ctx, q.s, func(r *Document) []any {
@@ -391,6 +396,7 @@ var queryArchiveDocs = &rt.Query{
 		{Name: "OwnedBy"},
 		{Name: "NotTouchedSince"},
 	},
+	Filters: [][]int{{1, 2}},
 	Body: []rt.Node{
 		{Kind: rt.Text, Text: "\nUPDATE documents SET status = 'archived', updated_at = "},
 		{Kind: rt.Param, Param: 0},
@@ -439,6 +445,10 @@ func (q *ArchiveDocsQuery) NotTouchedSince(before time.Time) {
 	s.Select(2)
 	rt.SetTime(s, 3, before, "2006-01-02 15:04:05.000")
 }
+
+// Everything lets the query run without any of its filters. Those that are
+// chosen still apply, and so does what is always there.
+func (q *ArchiveDocsQuery) Everything() { q.s.Everything() }
 
 // Exec runs the statement and returns the number of affected rows.
 func (q *ArchiveDocsQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }

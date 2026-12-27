@@ -715,6 +715,7 @@ var queryFindTimes = &rt.Query{
 		{Name: "Time", Sort: true},
 		{Name: "Day", Sort: true},
 	},
+	Filters: [][]int{{1, 2, 3, 4}},
 	Body: []rt.Node{
 		{Kind: rt.Text, Text: "\nSELECT * FROM times t\n"},
 		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
@@ -829,6 +830,10 @@ func (q *FindTimesQuery) OrderBy(orders ...FindTimesOrder) {
 		q.s.OrderBy(o.o)
 	}
 }
+
+// Everything lets the query run without any of its filters. Those that are
+// chosen still apply, and so does what is always there.
+func (q *FindTimesQuery) Everything() { q.s.Everything() }
 
 // All runs the query and returns every row.
 func (q *FindTimesQuery) All(ctx context.Context) ([]Time, error) {

@@ -54,7 +54,10 @@ type Query struct {
 	Placeholder string // "$" or "?"
 	Params      []string
 	Frags       []Frag // Frags[0] is unused
-	Body        []Node
+	// Filters are the names to choose from: without one of each list, the
+	// query is about every row, which Go code has to ask for.
+	Filters [][]int
+	Body    []Node
 }
 
 // Order is one chosen sort key.
@@ -74,6 +77,7 @@ type State struct {
 	on    []bool
 	args  []any
 	order []Order
+	all   bool // Everything was called
 	err   error
 }
 
@@ -101,6 +105,30 @@ func (s *State) Select(frag int) {
 		s.fail(fmt.Errorf("%s: %s was selected twice", s.q.Name, s.q.Frags[frag].Name))
 	}
 	s.on[frag] = true
+}
+
+// Everything lets the query run without a filter.
+func (s *State) Everything() {
+	if s == nil {
+		panic("sqlopt: query handle was not created by its constructor")
+	}
+	s.all = true
+}
+
+// filtered reports an error if a filter was forgotten.
+func (s *State) filtered() error {
+	for _, list := range s.q.Filters {
+		var names []string
+		chosen := s.all
+		for _, i := range list {
+			names = append(names, s.q.Frags[i].Name)
+			chosen = chosen || s.on[i]
+		}
+		if !chosen {
+			return fmt.Errorf("%s: no filter was chosen; select one of %s, or call Everything if every row is meant", s.q.Name, strings.Join(names, ", "))
+		}
+	}
+	return nil
 }
 
 // OrderBy appends sort keys, first key first.
@@ -133,6 +161,9 @@ func (s *State) SQL() (string, []any, error) {
 		picks = append(picks, Pick{o.frag, o.desc})
 	}
 	text, params, err := Render(s.q, s.on, picks)
+	if err == nil {
+		err = s.filtered()
+	}
 	if err != nil {
 		return "", nil, err
 	}

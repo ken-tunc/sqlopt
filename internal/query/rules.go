@@ -392,6 +392,11 @@ func (c *compiler) required(req map[string]string) error {
 		}
 		return nil
 	}
+	compare := func(r *tableRef, s span) {
+		if c.value(s.lo, s.hi) {
+			ok[r], c.tenant[c.toks[s.lo].id] = true, true
+		}
+	}
 	for _, a := range c.arms {
 		col := func(lo, hi int) *tableRef { // alias.column of a listed table
 			var r *tableRef
@@ -425,11 +430,11 @@ func (c *compiler) required(req map[string]string) error {
 				left, right := c.sides(it)
 				l, r := col(left.lo, left.hi), col(right.lo, right.hi)
 				if filters(l) {
-					ok[l] = ok[l] || c.value(right.lo, right.hi)
+					compare(l, right)
 					edges = append(edges, edge{r, l})
 				}
 				if filters(r) {
-					ok[r] = ok[r] || c.value(left.lo, left.hi)
+					compare(r, left)
 					edges = append(edges, edge{l, r})
 				}
 			}

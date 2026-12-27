@@ -115,6 +115,37 @@ func TestRender(t *testing.T) {
 	}
 }
 
+func TestFilters(t *testing.T) {
+	q := &Query{Name: "Q", Frags: []Frag{{}, {Name: "A"}, {Name: "B"}, {Name: "C"}}, Filters: [][]int{{1, 2}, {3}}}
+	for _, c := range []struct {
+		selected []int
+		all      bool
+		want     string
+	}{
+		{nil, false, "Q: no filter was chosen; select one of A, B, or call Everything if every row is meant"},
+		{[]int{3}, false, "Q: no filter was chosen; select one of A, B, or call Everything if every row is meant"},
+		{[]int{1}, false, "Q: no filter was chosen; select one of C, or call Everything if every row is meant"},
+		{[]int{1, 3}, false, ""},
+		{[]int{2, 3}, false, ""},
+		{nil, true, ""},
+		{[]int{3}, true, ""},
+	} {
+		s, got := New(nil, q), ""
+		if c.all {
+			s.Everything()
+		}
+		for _, i := range c.selected {
+			s.Select(i)
+		}
+		if _, _, err := s.SQL(); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%v, %v\ngot  %s\nwant %s", c.selected, c.all, got, c.want)
+		}
+	}
+}
+
 func TestKeepsNames(t *testing.T) {
 	got, _, err := Render(&Query{Frags: []Frag{{}}, Body: []Node{text(" SELECT a.\u00a0\n ")}}, []bool{true}, nil)
 	if want := "SELECT a.\u00a0"; err != nil || got != want {
@@ -147,8 +178,9 @@ func TestMisuseIsAnError(t *testing.T) {
 		t.Error("a nil state must not run")
 	}
 	for name, f := range map[string]func(){
-		"Select":  func() { (*State)(nil).Select(1) },
-		"OrderBy": func() { (*State)(nil).OrderBy() },
+		"Select":     func() { (*State)(nil).Select(1) },
+		"OrderBy":    func() { (*State)(nil).OrderBy() },
+		"Everything": func() { (*State)(nil).Everything() },
 	} {
 		func() {
 			defer func() {

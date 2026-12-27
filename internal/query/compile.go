@@ -39,7 +39,11 @@ type compiler struct {
 	index   map[string]int
 	body    []rt.Node
 	sorts   bool
-	bare    bool // LexOptions.BareColumns
+	bare    bool            // LexOptions.BareColumns
+	tenant  map[string]bool // values compared with the column of a listed table
+	filters choices
+	known   map[*cte]choices
+	crowded bool // the choices of a query are too many
 }
 
 // ctx is what the enclosing SQL means for a marker.
@@ -69,7 +73,7 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	if n := len(raw.toks); n > 0 && raw.toks[n-1].punct(";") && raw.toks[n-1].mark == nil {
 		raw.toks = raw.toks[:n-1]
 	}
-	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}, derived: map[int]bool{}}
+	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}, derived: map[int]bool{}, tenant: map[string]bool{}}
 	if len(c.toks) == 0 {
 		return nil, c.fail(0, "empty query")
 	}
@@ -255,7 +259,7 @@ func (c *compiler) fragment(tok, lo, hi int, p place, x ctx) (int, error) {
 	}
 	m.used = true
 	switch m.name {
-	case "All", "One", "Exec", "OrderBy", "Sort":
+	case "All", "One", "Exec", "OrderBy", "Sort", "Everything":
 		return 0, c.fail(tok, "%s is a reserved name", m.name)
 	}
 	if x.inOR && (p == onAnd || p == onJoin) {
@@ -726,7 +730,7 @@ func (c *compiler) placeParams() {
 }
 
 func (c *compiler) query(placeholder string) *rt.Query {
-	q := &rt.Query{Name: c.raw.name, Placeholder: placeholder, Params: c.names, Body: c.body}
+	q := &rt.Query{Name: c.raw.name, Placeholder: placeholder, Params: c.names, Filters: c.filters, Body: c.body}
 	for i, f := range c.frags {
 		if i == 0 {
 			q.Frags = append(q.Frags, rt.Frag{})

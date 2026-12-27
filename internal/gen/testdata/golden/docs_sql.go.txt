@@ -336,3 +336,74 @@ func (q *UpdateQuery) Rest(dueAt *time.Time) {
 
 // Exec runs the statement and returns the number of affected rows.
 func (q *UpdateQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
+
+var queryCopy = &rt.Query{
+	Name:        "Copy",
+	Placeholder: "$",
+	Params:      []string{"title", "body"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "Titled"},
+		{Name: "Untagged"},
+		{Name: "Written"},
+	},
+	Filters: [][]int{{1, 2}, {3}},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO notes (body)\nSELECT d.title FROM docs d "},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "d.title = "},
+				{Kind: rt.Param, Param: 0},
+			}},
+			{Kind: rt.Item, Frag: 2, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "d.tags IS NULL"},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\nUNION ALL\nSELECT n.body FROM notes n "},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Frag: 3, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "n.body = "},
+				{Kind: rt.Param, Param: 1},
+			}},
+		}},
+	},
+}
+
+// CopyQuery is a Copy query that has not run yet.
+type CopyQuery struct {
+	s *rt.State
+}
+
+// Copy starts the query at docs.sql:41.
+func (q *Queries) Copy() *CopyQuery {
+	s := rt.New(q.db, queryCopy)
+	h := &CopyQuery{s: s}
+	return h
+}
+
+// Titled selects the fragment at docs.sql:44.
+func (q *CopyQuery) Titled(title string) {
+	s := q.s
+	s.Select(1)
+	s.Set(0, title)
+}
+
+// Untagged selects the fragment at docs.sql:46.
+func (q *CopyQuery) Untagged() {
+	s := q.s
+	s.Select(2)
+}
+
+// Written selects the fragment at docs.sql:50.
+func (q *CopyQuery) Written(body string) {
+	s := q.s
+	s.Select(3)
+	s.Set(1, body)
+}
+
+// Everything lets the query run without any of its filters. Those that are
+// chosen still apply, and so does what is always there.
+func (q *CopyQuery) Everything() { q.s.Everything() }
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *CopyQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
