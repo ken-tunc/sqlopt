@@ -135,6 +135,20 @@ one: `pgrange.Of(from, to)` is `[from,to)`. A range that was never set is an err
 Protect `sqlopt.json` and the CI configuration with a required review. They are
 what an author, human or AI, would have to change to get around the checks.
 
+### SQL injection
+
+Values never get into the SQL text, which is [proved](SPEC.md#properties). Two things are
+outside of that proof, and sqlopt does **not** notice them:
+
+- **Do not use `default_query_exec_mode=simple_protocol` in the DSN.** pgx then writes the
+  values into the text itself, and safety depends on its quoting.
+- **Do not pass a value to a database function that runs it as SQL**, such as
+  `query_to_xml(:sql, ...)`, `ts_stat(:sql)`, or a function of your own that puts it
+  together with `EXECUTE`. Look for this when you review query files.
+
+A strict mode that rejects them is an idea for later:
+[#43](https://github.com/ken-tunc/sqlopt/issues/43).
+
 ## Goals
 
 - **Safe by default, whoever writes the code.** Go code can select fragments and
@@ -151,9 +165,8 @@ what an author, human or AI, would have to change to get around the checks.
 rules are modelled and proved in Lean ([proofs/](proofs)): for whole queries with joins and
 subqueries, rows of other tenants have no influence on the result, and forgetting a
 permission adds no row. An outer join never makes a result column NULL that is not a
-pointer in Go. No value has influence on the SQL text, so there is no SQL injection; the
-[premises](SPEC.md#properties) are that the driver sends values apart from the text, and that no
-database function runs them as SQL. The Go code is compared with that model on random queries.
+pointer in Go. No value has influence on the SQL text, apart from what is said
+[above](#sql-injection). The Go code is compared with that model on random queries.
 Random queries also run on real databases, and mutation tests check the tests.
 
 ```sh
