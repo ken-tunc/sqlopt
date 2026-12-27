@@ -26,13 +26,14 @@ var TimeFormats = []TimeFormat{
 type form struct {
 	format string // the format, "" if it is not known
 	column string // the format of a column that the text can come from, which is a time for certain
-	any    bool   // it fits everything: NULL, or a value from Go, which gets the right type
+	any    bool   // it fits everything: NULL
 }
 
 // TimeComparisons checks that columns with times in text are compared only with
-// text of the same format. format returns that of a column, or "".
-func (q *Query) TimeComparisons(has func(table, column string) bool, format func(table, column string) string) error {
-	t := times{q.c, has, format}
+// text of the same format. format returns that of a column, or "", and value that
+// of a value of q.Params.
+func (q *Query) TimeComparisons(has func(table, column string) bool, format func(table, column string) string, value func(param int) string) error {
+	t := times{q.c, has, format, value}
 	for i := range q.c.toks {
 		if err := t.comparison(i); err != nil {
 			return err
@@ -45,6 +46,7 @@ type times struct {
 	*compiler
 	has    func(table, column string) bool
 	format func(table, column string) string
+	value  func(param int) string
 }
 
 // comparison checks the comparison whose operator starts at token i, and
@@ -70,13 +72,17 @@ func (t *times) comparison(i int) error {
 	case kw == "in":
 		return t.together(i, append(t.items(i+1), t.before(i))...)
 	case kw == "case" && !t.word(i+1, "when"): // CASE a WHEN b THEN ...
-		all := []span{t.after(i + 1)}
+		all, inner := []span{t.after(i + 1)}, 0 // CASEs inside this one that are open
 		for j := range t.top(all[0].hi, len(t.toks)) {
-			switch t.keyword(j) {
-			case "when":
-				all = append(all, t.after(j+1))
-			case "case", "end": // what is after another CASE is checked no further
+			switch kw := t.keyword(j); {
+			case kw == "case":
+				inner++
+			case kw == "end" && inner == 0:
 				return t.together(i, all...)
+			case kw == "end":
+				inner--
+			case kw == "when" && inner == 0:
+				all = append(all, t.after(j+1))
 			}
 		}
 	case picks[t.id(i)] && t.punct(i+1, "("):
@@ -92,6 +98,9 @@ func (t *times) compares(i int) bool {
 
 // items returns what is between the commas in the parentheses at token i.
 func (t *times) items(i int) (out []span) {
+	if t.match[i] == i+1 { // a IN ()
+		return nil
+	}
 	for _, it := range t.splitComma(i+1, t.match[i]) {
 		out = append(out, it.span)
 	}
@@ -206,6 +215,9 @@ func (t *times) join(f, g form, first bool) form {
 
 // of finds out what s gives.
 func (t *times) of(s span) form {
+	if t.toks[s.lo].text == "+" { // +a is a, without its index
+		return t.of(span{s.lo + 1, s.hi})
+	}
 	if t.enclosed(s) {
 		if t.isStatement(s.lo) {
 			return t.selected(span{s.lo + 1, s.hi - 1})
@@ -214,7 +226,9 @@ func (t *times) of(s span) form {
 	}
 	if s.hi-s.lo == 1 {
 		switch tok := t.toks[s.lo]; {
-		case tok.kind == tParam || t.keyword(s.lo) == "null":
+		case tok.kind == tParam:
+			return form{format: t.value(t.index[tok.id])}
+		case t.keyword(s.lo) == "null":
 			return form{any: true}
 		case tok.kind == tString:
 			return form{format: formatOf(tok.text)}
@@ -235,7 +249,7 @@ func (t *times) of(s span) form {
 				return form{format: f.SQL}
 			}
 		}
-	case picks[t.id(s.lo)] && (end == s.hi || t.word(end, "filter") || t.word(end, "over")):
+	case picks[t.id(s.lo)] && t.afterCall(end) == s.hi:
 		var all form
 		for k, it := range args {
 			all = t.join(all, t.of(it.span), k == 0)
@@ -245,11 +259,31 @@ func (t *times) of(s span) form {
 	return form{}
 }
 
+// afterCall returns the first token after FILTER (...) and OVER (...) or OVER name,
+// if they are at i.
+func (t *times) afterCall(i int) int {
+	if t.word(i, "filter") {
+		i = t.match[i+1] + 1
+	}
+	if t.word(i, "over") {
+		i++
+		if t.punct(i, "(") {
+			i = t.match[i]
+		}
+		i++
+	}
+	return i
+}
+
 // origin returns the column that s is. In an INSERT, a name without a table is a
-// column of the table.
+// column of the table, but not in the SELECT that gives the rows.
 func (t *times) origin(s span) (table, column string) {
-	if a := t.armOf(s.lo); s.hi-s.lo == 1 && t.has(a.target, t.id(s.lo)) {
+	if a := t.armOf(s.lo); s.hi-s.lo == 1 && t.has(a.target, t.id(s.lo)) &&
+		(len(a.conflicts) > 0 && s.lo >= a.conflicts[0].lo || t.clauseAt(a, s.lo).kw == "returning") {
 		return a.target, t.id(s.lo)
+	}
+	if s.hi-s.lo == 5 && t.punct(s.lo+1, ".") { // main.t.a
+		s.lo += 2
 	}
 	return t.column(s.lo, s.hi, t.has)
 }

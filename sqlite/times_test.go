@@ -121,18 +121,19 @@ func TestTimeComparisons(t *testing.T) {
 		if depth > 0 && r.Intn(3) == 0 {
 			a, b := operand(depth-1), operand(depth-1)
 			return pick("("+a+")", "coalesce("+a+", "+b+")", "max("+a+", "+b+")", "min("+a+", "+b+")", "strftime("+pick(aTime, aDay)+", "+a+")",
-				"(SELECT max(z.at) FROM t z)", "(SELECT "+a+")", "(SELECT "+a+" AS q WHERE id > 5)", a+" || ''", "datetime("+a+")", "nullif("+a+", "+b+")")
+				"(SELECT max(z.at) FROM t z)", "(SELECT "+a+")", "(SELECT "+a+" AS q WHERE id > 5)", a+" || ''", "datetime("+a+")", "nullif("+a+", "+b+")",
+				"+"+a, "(SELECT max("+a+") FILTER (WHERE id > 3) FROM t)", "(SELECT min("+a+") FILTER (WHERE id > 3) || 'x' FROM t)", "CASE WHEN id > 5 THEN "+a+" ELSE "+b+" END")
 		}
 		return pick("t.at", "at", "at", "day", "note", "'"+pick(stamps...)+"'", "'2026-12-26'", "'2026-12-26T00:00:00Z'", "'2026-12-26 10:00:00'",
 			"datetime('2026-12-26 10:00:00')", "unixepoch('2026-12-26')", "NULL")
 	}
 	accepted, refused := 0, 0
 	for range 12000 {
-		a, b, c := pick("at", "t.at", "(at)", "max(at, NULL)"), operand(2), operand(1)
+		a, b, c := pick("at", "t.at", "main.t.at", "+at", "(at)", "max(at, NULL)"), operand(2), operand(1)
 		if r.Intn(2) == 0 {
 			a, b = b, a
 		}
-		shape := pick("%s = %s", "%s < %s", "%s >= %s", "%s <> %s", "%s IS %s", "%s IS NOT %s", "%s BETWEEN %s AND %s", "%s NOT IN (%s, %s)", "(%s, 1) < (%s, 2)")
+		shape := pick("%s = %s", "%s < %s", "%s >= %s", "%s <> %s", "%s IS %s", "%s IS NOT %s", "%s BETWEEN %s AND %s", "%s NOT IN (%s, %s)", "CASE %s WHEN %s THEN id > 9 WHEN %s THEN id > 5 ELSE id > 2 END", "CASE %s WHEN %s THEN CASE id WHEN 1 THEN 0 END WHEN %s THEN id > 5 END", "(%s, 1) < (%s, 2)")
 		write := func(before, after string) string {
 			args := []any{before + a + after, before + b + after, before + c + after}
 			return fmt.Sprintf("SELECT group_concat(id) AS ids FROM t WHERE "+shape, args[:strings.Count(shape, "%s")]...)

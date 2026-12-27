@@ -531,6 +531,7 @@ func TestTimes(t *testing.T) {
 		{"SELECT id FROM events WHERE at = :a OR at < :a", 1, ids, ""},
 		{"SELECT id FROM events\nWHERE at = :a\nOR day = :a", 1, ids, "q.sql:5: Q: :a is used as a time in the format '%Y-%m-%d %H:%M:%f' and as a time in the format '%Y-%m-%d'; use two values"},
 		{"SELECT id FROM events WHERE at = :a OR note = :a", 1, ids, "and as text; use two values"},
+		{"SELECT id FROM events WHERE note = :a AND at > coalesce(:a, at)", 1, ids, "a column with times in the format '%Y-%m-%d %H:%M:%f' is compared"},
 		{"SELECT id FROM events WHERE at = note", 0, ids, "a column with times in the format '%Y-%m-%d %H:%M:%f' is compared"},
 		{"SELECT id FROM events WHERE place = :a", 1, ids, ":a has type point, which is not supported; use two numbers"},
 		{"SELECT id FROM events WHERE id = CAST(:a AS point)", 1, ids, "not supported; cast it to another type"},

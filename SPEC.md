@@ -349,7 +349,7 @@ This covers comparisons, `IS`, `IN`, `BETWEEN`, `CASE`, and `SET column = ...`. 
 allowed with any text. What sqlopt does not see:
 
 - A column that goes through a CTE or a subquery in FROM, `||`, a CAST or another function
-  than those above. It is ordinary text then.
+  than those above, or that is the result of a `CASE`. It is ordinary text then.
 - Comparisons inside views and triggers, and those of `USING` and `NATURAL JOIN`.
 
 An expression such as `max(updated_at)` needs `CAST(... AS TEXT)` like any other, and is a

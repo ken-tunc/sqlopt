@@ -54,3 +54,4 @@ query/times.go after: m > hi => >= # no token matches itself
 query/times.go before: lo > 0 => >= # token 0 is a keyword of the statement, which ends every operand
 query/times.go before: m < lo-1 => <= # no token matches itself
 query/times.go before: lo - 1 => + (2) # a closing parenthesis is met before the one that opens it
+query/times.go origin: s.lo >= a.conflicts[0].lo => > # the first token is the word CONFLICT

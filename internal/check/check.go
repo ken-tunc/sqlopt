@@ -131,7 +131,7 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 	if err := c.supported(desc); err != nil {
 		return nil, err
 	}
-	if err := q.TimeComparisons(c.has, c.timeFormat); err != nil {
+	if err := q.TimeComparisons(c.has, c.timeFormat, func(p int) string { return desc.Params[p].Time }); err != nil {
 		return nil, err
 	}
 	if err := c.cuts(ctx, written, desc); err != nil {
