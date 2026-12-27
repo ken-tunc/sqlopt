@@ -364,11 +364,12 @@ func (s *session) loadTables(ctx context.Context) error {
 	}
 	for _, k := range keys {
 		i, ok := index[k.Rel]
-		switch t := &s.cat.Tables[i]; {
-		case !ok:
-		case k.Primary:
+		if !ok {
+			continue // a table of PostgreSQL itself
+		}
+		if t := &s.cat.Tables[i]; k.Primary {
 			t.PrimaryKey = k.Columns
-		default:
+		} else {
 			t.ForeignKeys = append(t.ForeignKeys, schema.ForeignKey{Columns: k.Columns, Table: k.Ref, Refs: k.Refs})
 		}
 	}
