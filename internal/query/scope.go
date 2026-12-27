@@ -10,14 +10,15 @@ import (
 type tableRef struct {
 	table    string // "" for a subquery or function
 	alias    string
-	pos      int  // index of the first token of the join (or of the relation)
-	rel      span // a subquery or function without its alias
-	nullable bool // on the nullable side of an outer join
-	outer    bool // joined with RIGHT or FULL: its ON does not filter
-	on       span // ON condition, empty when absent
-	inner    bool // the ON filters: that of an inner join, on no side that can be NULL
-	renamed  bool // d(a, b): the columns have other names than in the table
-	schema   bool // written with a schema, so it is no common table expression
+	pos      int      // index of the first token of the join (or of the relation)
+	rel      span     // a subquery or function without its alias
+	nullable bool     // on the nullable side of an outer join
+	outer    bool     // joined with RIGHT or FULL: its ON does not filter
+	on       span     // ON condition, empty when absent
+	inner    bool     // the ON filters: that of an inner join, on no side that can be NULL
+	renamed  bool     // d(a, b): the columns have other names than in the table
+	schema   bool     // written with a schema, so it is no common table expression
+	columns  []string // the new names, if it is renamed
 }
 
 type span struct{ lo, hi int }
@@ -35,6 +36,9 @@ type arm struct {
 	target string // table of an INSERT or UPDATE OR REPLACE
 	// columns are those that an INSERT names, if it does.
 	columns       []string
+	written       []*tableRef // for an INSERT, the row that is there and "excluded"
+	joints        []joint
+	joined        []joinAlias
 	group, having span
 
 	conds     []span // WHERE, HAVING and ON conditions
@@ -322,13 +326,12 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 		case "insert":
 			a.kind = cl.kw
 			a.target, a.as = c.insertTarget(cl.body, cl.hi)
+			a.written = []*tableRef{{table: a.target, alias: a.as}, {table: a.target, alias: "excluded"}}
 			a.replace = c.word(cl.body+1, "replace")
 			a.skips = c.skips(cl.body)
 			for i := cl.body; i < cl.hi && !c.word(i, "values") && !c.isStatement(i); i++ {
 				if c.punct(i, "(") {
-					for _, it := range c.splitComma(i+1, c.match[i]) {
-						a.columns = append(a.columns, c.id(it.lo))
-					}
+					a.columns = append(a.columns, c.firstWords(i)...)
 				}
 			}
 		case "delete":
@@ -391,7 +394,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 		case "union", "intersect", "except":
 			// INTERSECT binds tighter than EXCEPT, so every later arm counts.
 			// ON CONFLICT of an INSERT comes after the last arm.
-			a = &arm{parent: parent, stmt: lo, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, columns: a.columns, as: a.as}
+			a = &arm{parent: parent, stmt: lo, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, columns: a.columns, written: a.written, as: a.as}
 			c.arms = append(c.arms, a)
 			conflict, update = false, false
 		}
@@ -474,10 +477,12 @@ func (c *compiler) relations(lo, hi int, a *arm) error {
 		}
 		open = open || conds == 0
 		left, right, j := false, false, s
+		join := joint{pos: s, left: a.refs[first:len(a.refs):len(a.refs)]}
 		for ; !c.word(j, "join"); j++ {
 			left = left || c.word(j, "left") || c.word(j, "full")
 			right = right || c.word(j, "right") || c.word(j, "full")
 		}
+		join.cross, join.natural = c.word(j-1, "cross"), c.word(s, "natural")
 		if left || right {
 			c.outer = append(c.outer, span{s, starts[k+1]})
 		}
@@ -489,6 +494,20 @@ func (c *compiler) relations(lo, hi int, a *arm) error {
 		if err != nil {
 			return err
 		}
+		for _, r := range a.refs[before:] {
+			if r.pos == s { // else it is behind a comma
+				join.right = append(join.right, r)
+			}
+		}
+		for i := range c.top(s, starts[k+1]) {
+			if c.keyword(i) == "using" && c.punct(i+1, "(") {
+				join.using = c.firstWords(i + 1)
+				if end := c.match[i+1] + 1; c.word(end, "as") {
+					a.joined = append(a.joined, joinAlias{c.id(end + 1), slices.Concat(join.left, join.right)})
+				}
+			}
+		}
+		a.joints = append(a.joints, join)
 		if on.hi > 0 { // else USING, CROSS JOIN, NATURAL JOIN; an empty ON was misread, and grouped shows it
 			a.conds = append(a.conds, on)
 		}
@@ -544,6 +563,12 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 		for _, x := range a.refs[n:] {
 			x.pos = pos
 		}
+		end := c.match[i] + 1
+		if c.word(end, "as") {
+			end++
+		}
+		// Without an alias, this is a keyword or "", which no column has before it.
+		a.joined = append(a.joined, joinAlias{c.id(end), a.refs[n:len(a.refs):len(a.refs)]})
 		return i, nil // the caller skips what is in parentheses
 	case c.id(i) == "":
 		return i, c.fail(i, "relation expected, found %q", c.toks[i].text)
@@ -574,7 +599,9 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 	}
 	if id := c.id(i); id != "" {
 		r.alias = id
-		r.renamed = c.punct(i+1, "(")
+		if r.renamed = c.punct(i+1, "("); r.renamed {
+			r.columns = c.firstWords(i + 1)
+		}
 	}
 	a.refs = append(a.refs, r)
 	return i, nil

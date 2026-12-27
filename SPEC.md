@@ -76,8 +76,9 @@ filter is chosen, as above. Called every time, it hides a filter that is forgott
 
 ## Rejected before any code is generated
 
-`internal/query` enforces G1 to G8 from the text. `internal/check` enforces G9
-and asks the database, as described under "What the database confirms".
+`internal/query` enforces G1 to G8 from the text, and G10 and G11 with the columns of the
+schema. `internal/check` enforces G9 and asks the database, as described under "What the
+database confirms".
 
 | Rule | Without it |
 |---|---|
@@ -90,6 +91,8 @@ and asks the database, as described under "What the database confirms".
 | G7. A table listed under `require` without its condition, or with an optional one | rows of other tenants become visible |
 | G8. UPDATE or DELETE without a required condition that uses a value | every row can change |
 | G9. More fragment combinations than can be checked | an unchecked combination fails in production |
+| G10. A name in a subquery that is a column of a table outside, without that table before it | `d.id IN (SELECT id FROM shares ...)` compares `d.id` with itself |
+| G11. A table that no condition connects with the others | every row of one goes with every row of the other |
 
 G4, as SQL that is rejected:
 
@@ -157,6 +160,58 @@ Details that are easy to miss:
 - As a second line of defense, the name of a listed table, or of a CTE with markers,
   after FROM, JOIN, UPDATE or INTO is an error if it was not read as a table there.
 - When sqlopt cannot tell, it rejects.
+
+### Tables that nothing connects
+
+SQL accepts all of these, and each shows every document to everyone who has any share:
+
+```sql
+-- G10: shares has no column id, so SQL reads the id of the documents outside
+WHERE d.org_id = :org_id AND d.id IN (SELECT id FROM shares WHERE user_id = :viewer_id)
+
+-- G11: s.document_id = d.id is missing
+WHERE d.org_id = :org_id AND EXISTS (SELECT 1 FROM shares s WHERE s.user_id = :viewer_id)
+FROM documents d JOIN shares s ON s.user_id = :viewer_id WHERE d.org_id = :org_id
+FROM documents d, shares s WHERE d.org_id = :org_id AND (d.owner_id = :viewer_id OR s.user_id = :viewer_id)
+```
+
+G10: write `d.id` if you mean the table outside. If sqlopt does not know all columns of the
+tables inside, because one is a function for example, it asks for the table too.
+
+G11: all relations in the FROM of a SELECT, UPDATE or DELETE must hang together, directly or
+through others. That includes subqueries, common table expressions and functions.
+
+- A condition in WHERE, ON or HAVING connects the relations whose columns it uses. Conditions
+  between ANDs and ORs are looked at one by one: `d.owner_id = :v OR s.user_id = :v` connects
+  nothing.
+- `USING` and `NATURAL JOIN` connect by the columns that both sides have.
+- A subquery in a condition connects what its own conditions connect, and what is compared
+  with its result.
+- A function, or a subquery after LATERAL, is connected with the tables that it uses:
+  `unnest(d.tags)`.
+- What is in a subquery after `EXISTS` must also be connected with the row outside, if there is one. After
+  `IN` the comparison does that. This goes for each side of a UNION or INTERSECT: write a condition, because
+  `EXISTS (SELECT ... INTERSECT SELECT d.id)` is not recognised.
+- With markers, this must hold for every selection. A condition with `@opt` cannot be the only connection,
+  unless it has the name of the optional JOIN that it connects. In an OR where every condition has a marker,
+  each one has to connect.
+
+If you want an unconnected table, say so:
+
+| Meant | Write |
+|---|---|
+| every pair of rows, or a value for all rows | `CROSS JOIN` |
+| a condition that is the same for every row, such as "the viewer is an admin" | `:viewer_id IN (SELECT a.user_id FROM admins a)` instead of `EXISTS` |
+
+The same value on both sides is no connection: instead of
+`JOIN users u ON u.id = :v WHERE d.owner_id = :v`, write `u.id = d.owner_id`.
+
+What G10 and G11 do not notice:
+
+- a wrong connection: `s.user_id = d.owner_id` instead of `s.document_id = d.id`;
+- `d.id IN (SELECT d.id FROM shares s ...)`, with the table outside written out;
+- a condition that connects only some rows: `s.document_id = d.id OR s.public`;
+- one side of a UNION in FROM or after IN that is not connected while the other one is.
 
 ## What the database confirms
 
@@ -562,6 +617,9 @@ What to know about the theorems on whole queries:
 - Random queries whose filters let no row through, and whose other conditions let every row
   through, run on every database. A selection must be an error exactly if a side of a UNION
   has rows that would be gone with every name selected.
+- Random queries leave out connections between tables. They run on every database for every
+  selection, and rows that do not belong together show which connection is missing. sqlopt
+  has to reject these queries and no others.
 - Random joins, subqueries and aggregates run on every database: a result column that is not a
   pointer is never NULL.
 - Random values of every supported type go through the real driver and back.
@@ -594,7 +652,8 @@ What to know about the theorems on whole queries:
 
 ## Not guaranteed
 
-- That the SQL says what you meant.
+- That the SQL says what you meant. G10 and G11 find tables that are not connected at all,
+  not those that are connected in a wrong way.
 - That every forgotten filter is noticed. It is not if another filter is chosen, or if the
   query has a condition with a value that is always there. That can also be a permission
   without markers, `(d.owner_id = :viewer_id OR d.visibility = 'org')`, the tenant of a table that is not

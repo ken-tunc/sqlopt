@@ -140,8 +140,7 @@ func (c *compiler) relationFilters(r *tableRef, name int) choices {
 	found := false
 	var out choices
 	for _, w := range c.ctes {
-		visible := w.scope.lo <= r.pos && r.pos < w.scope.hi && !r.schema
-		if visible && w.name == r.table && (w.recursive || r.pos >= w.hi) {
+		if c.reads(r, w) {
 			found, out = true, out.both(c.cteFilters(w))
 		}
 	}
@@ -151,17 +150,27 @@ func (c *compiler) relationFilters(r *tableRef, name int) choices {
 	return out
 }
 
+// reads reports whether r can be a use of w.
+func (c *compiler) reads(r *tableRef, w *cte) bool {
+	visible := w.scope.lo <= r.pos && r.pos < w.scope.hi && !r.schema
+	return visible && w.name == r.table && (w.recursive || r.pos >= w.hi)
+}
+
+// inside returns the first token of the statement in w.
+func (c *compiler) inside(w *cte) int {
+	i := w.lo
+	for i < w.hi && !c.isStatement(i) {
+		i++
+	}
+	return i + 1
+}
+
 func (c *compiler) cteFilters(w *cte) choices {
 	if out, ok := c.known[w]; ok {
 		return out
 	}
 	c.known[w] = nil // where it reads itself, it adds no rows without a filter
-	for i := range c.toks[w.lo:w.hi] {
-		if c.isStatement(w.lo + i) {
-			c.known[w] = c.rowsFilters(w.lo+i+1, c.owner[w.lo])
-			break
-		}
-	}
+	c.known[w] = c.rowsFilters(c.inside(w), c.owner[w.lo])
 	return c.known[w]
 }
 

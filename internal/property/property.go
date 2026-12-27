@@ -25,14 +25,18 @@ type DB struct {
 	Run func(sql string, args []any) ([][]string, error)
 }
 
-// Read parses and checks one query.
+// Read parses and checks one query. Its tables need not be connected.
 func (d DB) Read(src string, require map[string]string) (*check.Result, error) {
-	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+src, query.Options{Lex: d.Dialect.Lex(), Require: require})
+	return d.read(src, check.Options{Require: require, Unconnected: true})
+}
+
+func (d DB) read(src string, o check.Options) (*check.Result, error) {
+	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+src, query.Options{Lex: d.Dialect.Lex(), Require: o.Require})
 	if err != nil {
 		return nil, err
 	}
-	return check.Query(context.Background(), d.Session, "q.sql", qs[0],
-		check.Options{Placeholder: d.Dialect.Placeholder(), Require: require, IDs: schema.IDs{}, Sampled: []string{"Q"}})
+	o.Placeholder, o.IDs, o.Sampled = d.Dialect.Placeholder(), schema.IDs{}, []string{"Q"}
+	return check.Query(context.Background(), d.Session, "q.sql", qs[0], o)
 }
 
 // shape selects random fragments and sort keys.

@@ -59,3 +59,17 @@ query/filters.go relationFilters: r.pos >= w.hi => > # w.hi is a comma or a keyw
 query/filters.go relationFilters: w.scope.lo <= r.pos => < # the statement starts with a keyword, never with a relation
 query/filters.go relationFilters: r.pos < w.scope.hi => <= # a parenthesis or the end of the query
 rt/range.go splitMultirange: literal 1 + 1 # -2 also means all of them
+query/filters.go reads: r.pos >= w.hi => > # w.hi is a comma or a keyword, never a relation
+query/filters.go reads: w.scope.lo <= r.pos => < # the statement starts with a keyword, never with a relation
+query/filters.go reads: r.pos < w.scope.hi => <= # a parenthesis or the end of the query
+query/filters.go inside: i < w.hi => <= # w.hi is a comma or a keyword, or the parenthesis of the statement that reads the CTE
+query/connect.go readable: at > a.conflicts[0].lo => >= # the first token is the word CONFLICT
+query/connect.go mentioned: i < s.hi => <= # s.hi is a keyword or a parenthesis, never a column
+query/connect.go partLinks: i < s.hi => <= # s.hi is a keyword or a parenthesis, never a column
+query/connect.go links: o.pos < w.lo => <= # a relation is never the name of a CTE
+query/connect.go links: o.pos >= w.hi => > # w.hi is a comma, a parenthesis or a keyword, never a relation
+query/connect.go connected: r.pos < a.lo => <= # a statement starts with a keyword, never with a relation
+query/connect.go connected: r.pos >= a.hi => > # a.hi is a parenthesis or the end
+query/connect.go listed: continue => break # only a list without items has an empty one
+query/connect.go syntax: c.word(i-1, "not") && c.word(i-2, "is") => right only # only NOT and DISTINCT can follow IS there
+query/connect.go groups: literal 0 + 1 # what hangs together does in every list
