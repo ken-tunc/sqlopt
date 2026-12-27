@@ -416,21 +416,15 @@ func (db *DB) Check(ctx context.Context) error {
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back
-// otherwise. Without options, the defaults of the database apply.
+// otherwise. If a query has failed and fn returns nil nevertheless, Tx rolls back
+// and returns the error of the query. ErrNoRows is no failure. Without options,
+// the defaults of the database apply.
 func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) error {
 	opts, err := rt.TxOptions(options, txOptions)
 	if err != nil {
 		return err
 	}
-	tx, err := db.pool.BeginTx(ctx, opts)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := fn(&Tx{Queries{tx}}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return rt.InTx(ctx, db.pool, opts, func(tx rt.Execer) error { return fn(&Tx{Queries{tx}}) })
 }
 
 // TxOption is a setting for one transaction, passed to DB.Tx. It is one of the

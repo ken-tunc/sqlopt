@@ -44,7 +44,7 @@ import (
 
 func Test(t *testing.T) {
 	s := wrap.Wrap(new(store.Store).ForTest()).ForTest()
-	s.DB.Tx(func(tx *store.Tx) error { return tx.Save() })
+	_ = s.DB.Tx(func(tx *store.Tx) error { return tx.Save() })
 }
 `,
 	})
@@ -54,17 +54,17 @@ func Test(t *testing.T) {
 	at := func(name string) string { return filepath.Join(dir, name) }
 
 	put(t, dir, "ok/ok.go", use("ok", "db"))
-	put(t, dir, "ok/z.go", "package ok\n\nimport \"example.com/app/gen\"\n\nfunc z(db *gen.DB, tx *gen.Tx) {\n\tdb.Save()\n\tdb.Save()\n}\n")
+	put(t, dir, "ok/z.go", "package ok\n\nimport \"example.com/app/gen\"\n\nfunc z(db *gen.DB, tx *gen.Tx) {\n\t_ = db.Save()\n\t_ = db.Save()\n}\n")
 	put(t, dir, "ok/in_test.go", strings.Replace(use("ok", "db"), "save", "saveInTest", 1))
 	put(t, dir, "ok/out_test.go", use("ok_test", "db"))
 	// Without an import of the generated package.
-	put(t, dir, "store/more_test.go", "package store_test\n\nimport \"example.com/app/store\"\n\nfunc save(s *store.Store, tx *store.Tx) { s.DB.Save() }\n")
+	put(t, dir, "store/more_test.go", "package store_test\n\nimport \"example.com/app/store\"\n\nfunc save(s *store.Store, tx *store.Tx) { _ = s.DB.Save() }\n")
 	want := at("ok/ok.go") + outside +
-		at("ok/z.go") + ":6:2: db runs outside the transaction; use tx\n" +
-		at("ok/z.go") + ":7:2: db runs outside the transaction; use tx\n" +
+		at("ok/z.go") + ":6:6: db runs outside the transaction; use tx\n" +
+		at("ok/z.go") + ":7:6: db runs outside the transaction; use tx\n" +
 		at("ok/in_test.go") + outside +
 		at("ok/out_test.go") + outside +
-		at("store/more_test.go") + ":5:43: s.DB runs outside the transaction; use tx\n"
+		at("store/more_test.go") + ":5:47: s.DB runs outside the transaction; use tx\n"
 	status, out, errs := sqlopt(dir, "lint")
 	if status != 1 || out != "" || len(errs) != len(want) {
 		t.Errorf("%d %s\n got %s\nwant %s", status, out, errs, want)
@@ -79,11 +79,21 @@ func Test(t *testing.T) {
 	}
 	put(t, dir, "ok/ok.go", use("ok", "tx"))
 
+	// Errors that are ignored come in the order of the file, with the others.
+	put(t, dir, "ok/z.go", "package ok\n\nimport \"example.com/app/gen\"\n\nfunc z(db *gen.DB, tx *gen.Tx) {\n\ttx.Save()\n\tdb.Save()\n\t_ = tx.Save()\n}\n")
+	want = at("ok/z.go") + ":6:2: the error of tx.Save is ignored; check it, or assign it to _\n" +
+		at("ok/z.go") + ":7:2: db runs outside the transaction; use tx\n" +
+		at("ok/z.go") + ":7:2: the error of db.Save is ignored; check it, or assign it to _\n"
+	if status, out, errs := sqlopt(dir, "lint"); status != 1 || out != "" || errs != want {
+		t.Errorf("%d %s\n got %s\nwant %s", status, out, errs, want)
+	}
+	os.Remove(at("ok/z.go"))
+
 	// What is not part of the build is named, unless it cannot matter.
 	put(t, dir, "ok/tagged.go", "//go:build special\n\n"+strings.Replace(use("ok", "db"), "save", "tagged", 1))
 	put(t, dir, "ok/twice.go", "//go:build special\n\npackage ok\n\nimport \"example.com/app/gen\"\nimport again \"example.com/app/gen\"\n\nvar _ gen.DB\nvar _ again.DB\n")
 	put(t, dir, "ok/harmless.go", "//go:build special\n\npackage ok\n\nimport \"os\"\n\nvar _ os.File\n")
-	const not = ": NOT checked for queries outside their transaction: not part of this build\n"
+	const not = ": NOT checked for wrong uses of queries: not part of this build\n"
 	if status, out, errs := sqlopt(dir, "lint"); status != 0 || out != at("ok/tagged.go")+not+at("ok/twice.go")+not {
 		t.Error(status, out, errs)
 	}

@@ -1,6 +1,7 @@
-// Package txuse finds queries that run outside a transaction, although they are
-// written inside one: DB and Tx have the same query methods, so that using the
-// wrong one compiles.
+// Package txuse finds wrong uses of the generated queries that compile. Find is
+// about queries that run outside a transaction, although they are written inside
+// one: DB and Tx have the same query methods. Forgotten is about queries that
+// never run, and errors that nobody looks at.
 package txuse
 
 import (

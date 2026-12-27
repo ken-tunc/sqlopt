@@ -48,14 +48,14 @@ func TestReadOnly(t *testing.T) {
 		if err := db.Tx(ctx, func(tx *gen.Tx) error { return add(&tx.Queries) }, options...); err == nil {
 			t.Fatalf("%q: an INSERT was not refused", options)
 		}
-		// Even if the caller ignores the error, nothing is written.
+		// The caller cannot ignore the error and go on.
 		if err := db.Tx(ctx, func(tx *gen.Tx) error {
 			if rename(&tx.Queries) == nil {
 				t.Errorf("%q: an UPDATE was not refused", options)
 			}
 			return nil
-		}, options...); err != nil {
-			t.Fatalf("%q: %v", options, err)
+		}, options...); err == nil {
+			t.Fatalf("%q: committed after a refused write", options)
 		}
 		if got := title(); got != "x" {
 			t.Fatalf("%q: the title is %q", options, got)
@@ -64,14 +64,14 @@ func TestReadOnly(t *testing.T) {
 		// However it ends, the next user of the connection can write again.
 		cancelled, cancel := context.WithCancel(ctx)
 		for name, end := range map[string]func(){
-			"commit":   func() { db.Tx(ctx, func(*gen.Tx) error { return nil }, options...) },
-			"rollback": func() { db.Tx(ctx, func(*gen.Tx) error { return stop }, options...) },
+			"commit":   func() { _ = db.Tx(ctx, func(*gen.Tx) error { return nil }, options...) },
+			"rollback": func() { _ = db.Tx(ctx, func(*gen.Tx) error { return stop }, options...) },
 			"panic": func() {
 				defer func() { recover() }()
-				db.Tx(ctx, func(*gen.Tx) error { panic(stop) }, options...)
+				_ = db.Tx(ctx, func(*gen.Tx) error { panic(stop) }, options...)
 			},
 			"cancel": func() {
-				db.Tx(cancelled, func(tx *gen.Tx) error {
+				_ = db.Tx(cancelled, func(tx *gen.Tx) error {
 					cancel()
 					_, err := tx.AllDocs(1).All(cancelled)
 					return err

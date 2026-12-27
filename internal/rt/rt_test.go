@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func text(s string) Node { return Node{Kind: Text, Text: s} }
@@ -230,6 +233,7 @@ type fakeDB struct {
 	refuse   string // text that Prepare does not accept
 	prepared []string
 	closed   int
+	ended    []string // transactions
 }
 
 type fakeStmt struct {
@@ -248,8 +252,13 @@ func (f *fakeDB) Prepare(q string) (driver.Stmt, error) {
 	f.prepared = append(f.prepared, q)
 	return &fakeStmt{f: f}, nil
 }
-func (f *fakeDB) Begin() (driver.Tx, error) { return nil, errors.New("unused") }
-func (f *fakeDB) Close() error              { return nil }
+func (f *fakeDB) Begin() (driver.Tx, error) {
+	if f.refuse == "BEGIN" {
+		return nil, errors.New("no more connections")
+	}
+	return fakeTx{f}, nil
+}
+func (f *fakeDB) Close() error { return nil }
 func (f *fakeDB) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	if f.refuse != "" {
 		return nil, errors.New("no such column")
@@ -263,6 +272,17 @@ func (f *fakeDB) ExecContext(_ context.Context, q string, args []driver.NamedVal
 	f.text, f.args = q, args
 	return driver.RowsAffected(f.n), f.err
 }
+
+type fakeTx struct{ f *fakeDB }
+
+func (t fakeTx) Commit() error {
+	t.f.ended = append(t.f.ended, "commit")
+	if t.f.refuse == "COMMIT" {
+		return errors.New("conflict")
+	}
+	return nil
+}
+func (t fakeTx) Rollback() error { t.f.ended = append(t.f.ended, "rollback"); return nil }
 
 type fakeRows struct {
 	f *fakeDB
@@ -420,5 +440,127 @@ func TestCheck(t *testing.T) {
 	broken := &Query{Name: "C", Frags: []Frag{{}}, Body: []Node{{Kind: List, Needed: true}}}
 	if err := Check(ctx, db, []*Query{broken}); !errors.Is(err, ErrNothingToSet) {
 		t.Error(err)
+	}
+}
+
+func TestInTx(t *testing.T) {
+	ctx := context.Background()
+	stop, broken := errors.New("stop"), errors.New("connection lost")
+	id := func(v *int64) []any { return []any{v} }
+	ok := func(e Execer) { Exec(ctx, start(e)) }
+	name := start(nil).q.Name
+	for _, c := range []struct {
+		name string
+		f    fakeDB
+		fn   func(e Execer) error
+		want string // error
+		end  string
+	}{
+		{"nothing", fakeDB{}, func(Execer) error { return nil }, "", "commit"},
+		{"all is well", fakeDB{n: 1}, func(e Execer) error { ok(e); One(ctx, start(e), id); All(ctx, start(e), id); return nil }, "", "commit"},
+		{"its own error", fakeDB{}, func(e Execer) error { ok(e); return stop }, "stop", "rollback"},
+		{"no row is no failure", fakeDB{}, func(e Execer) error { One(ctx, start(e), id); ok(e); return nil }, "", "commit"},
+		{"too many rows", fakeDB{n: 2}, func(e Execer) error { One(ctx, start(e), id); return nil }, name + ": " + ErrTooManyRows.Error(), "rollback"},
+		{"Exec", fakeDB{err: broken}, func(e Execer) error { ok(e); return nil }, name + ": connection lost", "rollback"},
+		{"All", fakeDB{err: broken}, func(e Execer) error { All(ctx, start(e), id); return nil }, name + ": connection lost", "rollback"},
+		{"One", fakeDB{err: broken}, func(e Execer) error { One(ctx, start(e), id); return nil }, name + ": connection lost", "rollback"},
+		{"its own error after a failure", fakeDB{err: broken}, func(e Execer) error { ok(e); return stop }, "stop", "rollback"},
+		{"a panic in a query", fakeDB{n: 1}, func(e Execer) error {
+			defer func() { recover() }()
+			All(ctx, start(e), func(*int64) []any { panic("scan") })
+			return nil
+		}, name + ": panicked", "rollback"},
+		{"no transaction", fakeDB{refuse: "BEGIN"}, func(Execer) error { t.Error("fn was called"); return nil }, "no more connections", ""},
+		{"no commit", fakeDB{refuse: "COMMIT"}, func(Execer) error { return nil }, "conflict", "commit"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := sql.OpenDB(&c.f)
+			defer db.Close()
+			err := InTx(ctx, db, nil, c.fn)
+			if got := fmt.Sprint(err); got != c.want && (err != nil || c.want != "") {
+				t.Errorf("got %s, want %s", got, c.want)
+			}
+			if got := strings.Join(c.f.ended, " "); got != c.end {
+				t.Errorf("ended with %q, want %q", got, c.end)
+			}
+		})
+	}
+}
+
+// TestNothingAfterFailure checks that the first error stays, and that later
+// queries say why they did not run.
+func TestNothingAfterFailure(t *testing.T) {
+	ctx := context.Background()
+	broken := errors.New("connection lost")
+	f := &fakeDB{err: broken}
+	db := sql.OpenDB(f)
+	defer db.Close()
+	name := start(db).q.Name
+	err := InTx(ctx, db, nil, func(e Execer) error {
+		Exec(ctx, start(e))
+		f.err, f.text = nil, ""
+		_, err := Exec(ctx, start(e))
+		want := name + ": did not run, because the transaction has failed: " + name + ": connection lost"
+		if err == nil || err.Error() != want || !errors.Is(err, broken) || f.text != "" {
+			t.Errorf("got %v, ran %q", err, f.text)
+		}
+		if _, err := Exec(ctx, nil); err == nil {
+			t.Error("a query without a constructor must be an error")
+		}
+		// What does not belong to the transaction runs.
+		if _, err := Exec(ctx, start(db)); err != nil {
+			t.Error(err)
+		}
+		return nil
+	})
+	if err == nil || err.Error() != name+": connection lost" {
+		t.Error(err)
+	}
+}
+
+// TestGoroutines checks that a query which is still running when the callback
+// returns is waited for, and that its error counts.
+func TestGoroutines(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeDB{n: 1}
+	db := sql.OpenDB(f)
+	defer db.Close()
+	running := make(chan struct{})
+	err := InTx(ctx, db, nil, func(e Execer) error {
+		go All(ctx, start(e), func(*int64) []any {
+			close(running)
+			time.Sleep(50 * time.Millisecond)
+			return []any{new(struct{})} // cannot be read
+		})
+		<-running
+		return nil
+	})
+	if err == nil || !slices.Equal(f.ended, []string{"rollback"}) {
+		t.Errorf("%v, %q", err, f.ended)
+	}
+}
+
+// TestQueryAfterCommit checks that a query which comes too late gets an error,
+// and does not wait for ever.
+func TestQueryAfterCommit(t *testing.T) {
+	ctx := context.Background()
+	db := sql.OpenDB(&fakeDB{})
+	defer db.Close()
+	var late Execer
+	if err := InTx(ctx, db, nil, func(e Execer) error { late = e; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := Exec(ctx, start(late))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, sql.ErrTxDone) {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the query hangs")
 	}
 }

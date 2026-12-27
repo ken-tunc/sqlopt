@@ -299,7 +299,9 @@ func TestSafety(t *testing.T) {
 	q.TitleLike("b")
 	bad("same fragment twice", "selected twice", q)
 	q = db.SearchDocs(1, 1, 100)
-	q.OrderBy(db.SearchDocs(1, 1, 100).InFolder(1).Sort.AddedAt.Desc())
+	q.OrderBy(func(other *gen.SearchDocsQuery) gen.SearchDocsOrder {
+		return other.InFolder(1).Sort.AddedAt.Desc()
+	}(db.SearchDocs(1, 1, 100)))
 	bad("sort key of another query", "another query", q)
 	q = db.SearchDocs(1, 1, 100)
 	q.OrderBy(gen.SearchDocsOrder{})
@@ -320,7 +322,7 @@ func TestSafety(t *testing.T) {
 	})
 	t.Run("rollback", func(t *testing.T) {
 		before := len(must(db.AllDocs(1).All(ctx)))
-		db.Tx(ctx, func(tx *gen.Tx) error {
+		_ = db.Tx(ctx, func(tx *gen.Tx) error {
 			must(tx.CreateDoc(1, w.users[0], "x", "org", nil, start).One(ctx))
 			return errors.New("stop")
 		})
