@@ -120,3 +120,22 @@ CREATE TABLE ranges (
   other_int8range int8range,
   other_numrange numrange
 );
+
+CREATE DOMAIN shifts AS tstzmultirange;
+CREATE TABLE range_lists (
+  id int4 PRIMARY KEY,
+  m_tstz tstzmultirange NOT NULL,
+  m_ts tsmultirange NOT NULL,
+  m_date datemultirange NOT NULL,
+  m_int4 int4multirange NOT NULL,
+  m_int8 int8multirange NOT NULL,
+  m_num nummultirange NOT NULL,
+  l_tstz tstzrange[] NOT NULL,
+  l_ts tsrange[] NOT NULL,
+  l_date stay[] NOT NULL,
+  l_int4 int4range[] NOT NULL,
+  l_int8 int8range[] NOT NULL,
+  l_num numrange[] NOT NULL,
+  other_multi shifts,
+  other_list numrange[]
+);

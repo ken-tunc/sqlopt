@@ -48,7 +48,7 @@ CREATE DOMAIN stay AS daterange;
 CREATE TABLE orgs (id bigint PRIMARY KEY);
 CREATE TABLE other.users (org bigint REFERENCES orgs, nr int, mail work, primary key (nr, org), gone int);
 ALTER TABLE other.users DROP COLUMN gone;
-CREATE TABLE posts (up bigint, id uuid, org bigint NOT NULL, nr int, m mood, l other.level[], tags text[], at time, p pair, ps pair[], ds date[], bs bytea[], es email[], v int2vector, ch "char", r tstzrange, rs int4range[], mr nummultirange, own floats, d stay,
+CREATE TABLE posts (up bigint, id uuid, org bigint NOT NULL, nr int, m mood, l other.level[], tags text[], at time, p pair, ps pair[], ds date[], bs bytea[], es email[], v int2vector, ch "char", r tstzrange, rs int4range[], mr nummultirange, mrs nummultirange[], own floats, d stay,
   PRIMARY KEY (id), FOREIGN KEY (nr, org) REFERENCES other.users (nr, org));
 CREATE VIEW recent AS SELECT id, org FROM posts;
 CREATE VIEW names AS SELECT u.mail, r.id FROM other.users u JOIN recent r ON r.org = u.org;
@@ -101,8 +101,9 @@ posts key [id] reads [] refs [{[nr org] users [nr org]}]
   v int2vector = "" "" array:false notnull:false
   ch "char" = "" "" array:false notnull:false
   r tstzrange = "pgrange.Range[time.Time]" "" array:false notnull:false
-  rs int4range[] = "" "" array:false notnull:false
-  mr nummultirange = "" "" array:false notnull:false
+  rs int4range[] = "pgrange.Range[int32]" "" array:true notnull:false
+  mr nummultirange = "pgrange.Range[string]" "" array:false notnull:false
+  mrs nummultirange[] = "" "" array:false notnull:false
   own floats = "" "" array:false notnull:false
   d stay = "pgrange.Range[time.Time]" "" array:false notnull:false
 recent key [] reads [posts] refs []
@@ -384,20 +385,23 @@ func TestJSONTypes(t *testing.T) {
 
 // TestRangeTypes checks the types of the bounds, and that a point is not taken for a range.
 func TestRangeTypes(t *testing.T) {
-	s := open(t, "CREATE DOMAIN stay AS daterange; CREATE TABLE a (id int4range PRIMARY KEY, b int8range, c numrange, d tsrange, e tstzrange, f daterange, g stay, h int4multirange, i int)")
+	s := open(t, "CREATE DOMAIN stay AS daterange; CREATE TABLE a (id int4range PRIMARY KEY, b int8range, c numrange, d tsrange, e tstzrange, f daterange, g stay, h int4multirange, i int, j stay[], k int4multirange[], l datemultirange)")
 	got := ""
 	for _, c := range s.Catalog().Tables[0].Columns {
-		got += fmt.Sprintf("%s %s %s\n", c.Name, c.Type.Go, c.Type.Range)
+		got += fmt.Sprintf("%s %s %s %t %t\n", c.Name, c.Type.Go, c.Type.Range, c.Type.Array, c.Type.Multi)
 	}
-	if got != `id pgrange.Range[int32] int4
-b pgrange.Range[int64] int8
-c pgrange.Range[string] numeric
-d pgrange.Range[time.Time] timestamp
-e pgrange.Range[time.Time] timestamptz
-f pgrange.Range[time.Time] date
-g pgrange.Range[time.Time] date
-h  
-i int32 
+	if got != `id pgrange.Range[int32] int4 false false
+b pgrange.Range[int64] int8 false false
+c pgrange.Range[string] numeric false false
+d pgrange.Range[time.Time] timestamp false false
+e pgrange.Range[time.Time] timestamptz false false
+f pgrange.Range[time.Time] date false false
+g pgrange.Range[time.Time] date false false
+h pgrange.Range[int32] int4 false true
+i int32  false false
+j pgrange.Range[time.Time] date true false
+k   false false
+l pgrange.Range[time.Time] date false true
 ` {
 		t.Error(got)
 	}
@@ -414,9 +418,9 @@ i int32
 		}
 	}
 	for sql, want := range map[string]string{
-		"SELECT h FROM a":                 "column h has type int4multirange, which is not supported",
-		"SELECT i FROM a WHERE h = :h":    ":h has type int4multirange, which is not supported",
-		"SELECT array_agg(f) AS f FROM a": "column f has type daterange[], which is not supported",
+		"SELECT k FROM a":                 "column k has type int4multirange[], which is not supported",
+		"SELECT i FROM a WHERE k = :k":    ":k has type int4multirange[], which is not supported",
+		"SELECT array_agg(h) AS h FROM a": "column h has type int4multirange[], which is not supported",
 	} {
 		if _, err := read(s, sql, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", sql, err)

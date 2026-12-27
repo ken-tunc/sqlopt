@@ -140,6 +140,10 @@ func (w *writer) scan(row string) string {
 			d = "rt.ScanJSON(" + d + ")"
 		case isDoc:
 			d = "rt.ScanNullJSON(" + d + ")"
+		case c.Type.Multi:
+			d = fmt.Sprintf("rt.ScanMultirange(%s, %q)", d, c.Type.Range)
+		case c.Type.Array && c.Type.Range != "":
+			d = fmt.Sprintf("rt.ScanRangeArray(%s, %q)", d, c.Type.Range)
 		case c.Type.Array:
 			d = "rt.ScanArray(" + d + ")"
 		case c.Type.Range != "" && c.NotNull:
@@ -242,12 +246,20 @@ func (w *writer) args(frag int) (sig, set string) {
 		}
 		t, value := w.g.typeOf(w.page, v.Type, v.ID), name
 		if v.Type.Range != "" {
-			call := "SetRange"
+			call := "Range"
+			switch {
+			case v.Type.Multi:
+				call = "Multirange"
+			case v.Type.Array:
+				call = "RangeArray"
+			case v.Null:
+				t = "*" + t
+			}
 			if v.Null {
-				t, call = "*"+t, "SetNullRange"
+				call = "Null" + call
 			}
 			sig += name + " " + t
-			set += fmt.Sprintf("rt.%s(s, %d, %s, %q)\n", call, p, name, v.Type.Range)
+			set += fmt.Sprintf("rt.Set%s(s, %d, %s, %q)\n", call, p, name, v.Type.Range)
 			continue
 		}
 		if v.Type.Time != "" {

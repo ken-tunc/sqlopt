@@ -13,6 +13,11 @@ import (
 //   - documents.id
 type DocumentID int32
 
+// RangeListID is the type of these columns:
+//
+//   - range_lists.id
+type RangeListID int32
+
 // RangeID is the type of these columns:
 //
 //   - ranges.id
@@ -84,6 +89,25 @@ type OptionalList struct {
 	AUUID    []string
 	AMood    []Mood
 	ASmall   []int32
+}
+
+// RangeList is a row of range_lists.
+type RangeList struct {
+	ID         RangeListID
+	MTstz      []pgrange.Range[time.Time]
+	MTs        []pgrange.Range[time.Time]
+	MDate      []pgrange.Range[time.Time]
+	MInt4      []pgrange.Range[int32]
+	MInt8      []pgrange.Range[int64]
+	MNum       []pgrange.Range[string]
+	LTstz      []pgrange.Range[time.Time]
+	LTs        []pgrange.Range[time.Time]
+	LDate      []pgrange.Range[time.Time]
+	LInt4      []pgrange.Range[int32]
+	LInt8      []pgrange.Range[int64]
+	LNum       []pgrange.Range[string]
+	OtherMulti []pgrange.Range[time.Time]
+	OtherList  []pgrange.Range[string]
 }
 
 // Range is a row of ranges.

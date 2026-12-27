@@ -1169,3 +1169,276 @@ func (q *ReadRangeQuery) One(ctx context.Context) (ReadRangeRow, error) {
 		return []any{rt.ScanNullRange(&r.Tstz, "timestamptz"), rt.ScanNullRange(&r.Ts, "timestamp"), rt.ScanNullRange(&r.Date, "date"), rt.ScanNullRange(&r.Num, "numeric")}
 	})
 }
+
+var queryAddRangeList = &rt.Query{
+	Name:        "AddRangeList",
+	Placeholder: "$",
+	Params:      []string{"id", "m_tstz", "m_ts", "m_date", "m_int4", "m_int8", "m_num", "l_tstz", "l_ts", "l_date", "l_int4", "l_int8", "l_num", "other_multi", "other_list"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO range_lists (id, m_tstz, m_ts, m_date, m_int4, m_int8, m_num, l_tstz, l_ts, l_date, l_int4, l_int8, l_num, other_multi, other_list)\nVALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 5},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 6},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 7},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 8},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 9},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 10},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 11},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 12},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 13},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 14},
+		{Kind: rt.Text, Text: ")\nRETURNING *"},
+	},
+}
+
+// AddRangeListQuery is a AddRangeList query that has not run yet.
+type AddRangeListQuery struct {
+	s *rt.State
+}
+
+// AddRangeList starts the query at all.sql:137.
+func (q *Queries) AddRangeList(id RangeListID, mTstz []pgrange.Range[time.Time], mTs []pgrange.Range[time.Time], mDate []pgrange.Range[time.Time], mInt4 []pgrange.Range[int32], mInt8 []pgrange.Range[int64], mNum []pgrange.Range[string], lTstz []pgrange.Range[time.Time], lTs []pgrange.Range[time.Time], lDate []pgrange.Range[time.Time], lInt4 []pgrange.Range[int32], lInt8 []pgrange.Range[int64], lNum []pgrange.Range[string], otherMulti []pgrange.Range[time.Time], otherList []pgrange.Range[string]) *AddRangeListQuery {
+	s := rt.New(q.db, queryAddRangeList)
+	s.Set(0, id)
+	rt.SetMultirange(s, 1, mTstz, "timestamptz")
+	rt.SetMultirange(s, 2, mTs, "timestamp")
+	rt.SetMultirange(s, 3, mDate, "date")
+	rt.SetMultirange(s, 4, mInt4, "int4")
+	rt.SetMultirange(s, 5, mInt8, "int8")
+	rt.SetMultirange(s, 6, mNum, "numeric")
+	rt.SetRangeArray(s, 7, lTstz, "timestamptz")
+	rt.SetRangeArray(s, 8, lTs, "timestamp")
+	rt.SetRangeArray(s, 9, lDate, "date")
+	rt.SetRangeArray(s, 10, lInt4, "int4")
+	rt.SetRangeArray(s, 11, lInt8, "int8")
+	rt.SetRangeArray(s, 12, lNum, "numeric")
+	rt.SetNullMultirange(s, 13, otherMulti, "timestamptz")
+	rt.SetNullRangeArray(s, 14, otherList, "numeric")
+	h := &AddRangeListQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddRangeListQuery) One(ctx context.Context) (RangeList, error) {
+	return rt.One(ctx, q.s, func(r *RangeList) []any {
+		return []any{&r.ID, rt.ScanMultirange(&r.MTstz, "timestamptz"), rt.ScanMultirange(&r.MTs, "timestamp"), rt.ScanMultirange(&r.MDate, "date"), rt.ScanMultirange(&r.MInt4, "int4"), rt.ScanMultirange(&r.MInt8, "int8"), rt.ScanMultirange(&r.MNum, "numeric"), rt.ScanRangeArray(&r.LTstz, "timestamptz"), rt.ScanRangeArray(&r.LTs, "timestamp"), rt.ScanRangeArray(&r.LDate, "date"), rt.ScanRangeArray(&r.LInt4, "int4"), rt.ScanRangeArray(&r.LInt8, "int8"), rt.ScanRangeArray(&r.LNum, "numeric"), rt.ScanMultirange(&r.OtherMulti, "timestamptz"), rt.ScanRangeArray(&r.OtherList, "numeric")}
+	})
+}
+
+var queryFindRangeList = &rt.Query{
+	Name:        "FindRangeList",
+	Placeholder: "$",
+	Params:      []string{"id", "m_tstz", "m_ts", "m_date", "m_int4", "m_int8", "m_num", "l_tstz", "l_ts", "l_date", "l_int4", "l_int8", "l_num"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT * FROM range_lists\nWHERE id = "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: "\nAND m_tstz = "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: " AND m_ts = "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: " AND m_date = "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: " AND m_int4 = "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: " AND m_int8 = "},
+		{Kind: rt.Param, Param: 5},
+		{Kind: rt.Text, Text: " AND m_num = "},
+		{Kind: rt.Param, Param: 6},
+		{Kind: rt.Text, Text: "\nAND l_tstz = "},
+		{Kind: rt.Param, Param: 7},
+		{Kind: rt.Text, Text: " AND l_ts = "},
+		{Kind: rt.Param, Param: 8},
+		{Kind: rt.Text, Text: " AND l_date = "},
+		{Kind: rt.Param, Param: 9},
+		{Kind: rt.Text, Text: ":: daterange[]:: stay[] AND l_int4 = "},
+		{Kind: rt.Param, Param: 10},
+		{Kind: rt.Text, Text: " AND l_int8 = "},
+		{Kind: rt.Param, Param: 11},
+		{Kind: rt.Text, Text: " AND l_num = "},
+		{Kind: rt.Param, Param: 12},
+	},
+}
+
+// FindRangeListQuery is a FindRangeList query that has not run yet.
+type FindRangeListQuery struct {
+	s *rt.State
+}
+
+// FindRangeList starts the query at all.sql:142.
+func (q *Queries) FindRangeList(id RangeListID, mTstz []pgrange.Range[time.Time], mTs []pgrange.Range[time.Time], mDate []pgrange.Range[time.Time], mInt4 []pgrange.Range[int32], mInt8 []pgrange.Range[int64], mNum []pgrange.Range[string], lTstz []pgrange.Range[time.Time], lTs []pgrange.Range[time.Time], lDate []pgrange.Range[time.Time], lInt4 []pgrange.Range[int32], lInt8 []pgrange.Range[int64], lNum []pgrange.Range[string]) *FindRangeListQuery {
+	s := rt.New(q.db, queryFindRangeList)
+	s.Set(0, id)
+	rt.SetMultirange(s, 1, mTstz, "timestamptz")
+	rt.SetMultirange(s, 2, mTs, "timestamp")
+	rt.SetMultirange(s, 3, mDate, "date")
+	rt.SetMultirange(s, 4, mInt4, "int4")
+	rt.SetMultirange(s, 5, mInt8, "int8")
+	rt.SetMultirange(s, 6, mNum, "numeric")
+	rt.SetRangeArray(s, 7, lTstz, "timestamptz")
+	rt.SetRangeArray(s, 8, lTs, "timestamp")
+	rt.SetRangeArray(s, 9, lDate, "date")
+	rt.SetRangeArray(s, 10, lInt4, "int4")
+	rt.SetRangeArray(s, 11, lInt8, "int8")
+	rt.SetRangeArray(s, 12, lNum, "numeric")
+	h := &FindRangeListQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *FindRangeListQuery) One(ctx context.Context) (RangeList, error) {
+	return rt.One(ctx, q.s, func(r *RangeList) []any {
+		return []any{&r.ID, rt.ScanMultirange(&r.MTstz, "timestamptz"), rt.ScanMultirange(&r.MTs, "timestamp"), rt.ScanMultirange(&r.MDate, "date"), rt.ScanMultirange(&r.MInt4, "int4"), rt.ScanMultirange(&r.MInt8, "int8"), rt.ScanMultirange(&r.MNum, "numeric"), rt.ScanRangeArray(&r.LTstz, "timestamptz"), rt.ScanRangeArray(&r.LTs, "timestamp"), rt.ScanRangeArray(&r.LDate, "date"), rt.ScanRangeArray(&r.LInt4, "int4"), rt.ScanRangeArray(&r.LInt8, "int8"), rt.ScanRangeArray(&r.LNum, "numeric"), rt.ScanMultirange(&r.OtherMulti, "timestamptz"), rt.ScanRangeArray(&r.OtherList, "numeric")}
+	})
+}
+
+var queryUnnestRangeList = &rt.Query{
+	Name:        "UnnestRangeList",
+	Placeholder: "$",
+	Params:      []string{"id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT unnest(m_tstz) AS one FROM range_lists WHERE id = "},
+		{Kind: rt.Param, Param: 0},
+	},
+}
+
+// UnnestRangeListRow is a result row of UnnestRangeList.
+type UnnestRangeListRow struct {
+	One *pgrange.Range[time.Time]
+}
+
+// UnnestRangeListQuery is a UnnestRangeList query that has not run yet.
+type UnnestRangeListQuery struct {
+	s *rt.State
+}
+
+// UnnestRangeList starts the query at all.sql:148.
+func (q *Queries) UnnestRangeList(id RangeListID) *UnnestRangeListQuery {
+	s := rt.New(q.db, queryUnnestRangeList)
+	s.Set(0, id)
+	h := &UnnestRangeListQuery{s: s}
+	return h
+}
+
+// All runs the query and returns every row.
+func (q *UnnestRangeListQuery) All(ctx context.Context) ([]UnnestRangeListRow, error) {
+	return rt.All(ctx, q.s, func(r *UnnestRangeListRow) []any { return []any{rt.ScanNullRange(&r.One, "timestamptz")} })
+}
+
+var queryRangeListContains = &rt.Query{
+	Name:        "RangeListContains",
+	Placeholder: "$",
+	Params:      []string{"point", "range", "multi", "one", "part", "id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT count(*) FILTER (WHERE m_int4 @> "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ":: int4) AS point, count(*) FILTER (WHERE m_int4 @> "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ":: int4range) AS range,\ncount(*) FILTER (WHERE m_int4 && "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ") AS multi, count(*) FILTER (WHERE "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ":: int4range = ANY (l_int4)) AS one,\ncount(*) FILTER (WHERE m_int4 @> "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: ") AS part\nFROM range_lists WHERE id = "},
+		{Kind: rt.Param, Param: 5},
+	},
+}
+
+// RangeListContainsRow is a result row of RangeListContains.
+type RangeListContainsRow struct {
+	Point int64
+	Range int64
+	Multi int64
+	One   int64
+	Part  int64
+}
+
+// RangeListContainsQuery is a RangeListContains query that has not run yet.
+type RangeListContainsQuery struct {
+	s *rt.State
+}
+
+// RangeListContains starts the query at all.sql:152.
+func (q *Queries) RangeListContains(point int32, range_ pgrange.Range[int32], multi []pgrange.Range[int32], one pgrange.Range[int32], part []pgrange.Range[int32], id RangeListID) *RangeListContainsQuery {
+	s := rt.New(q.db, queryRangeListContains)
+	s.Set(0, point)
+	rt.SetRange(s, 1, range_, "int4")
+	rt.SetMultirange(s, 2, multi, "int4")
+	rt.SetRange(s, 3, one, "int4")
+	rt.SetMultirange(s, 4, part, "int4")
+	s.Set(5, id)
+	h := &RangeListContainsQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *RangeListContainsQuery) One(ctx context.Context) (RangeListContainsRow, error) {
+	return rt.One(ctx, q.s, func(r *RangeListContainsRow) []any { return []any{&r.Point, &r.Range, &r.Multi, &r.One, &r.Part} })
+}
+
+var queryFreeTime = &rt.Query{
+	Name:        "FreeTime",
+	Placeholder: "$",
+	Params:      []string(nil),
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT coalesce(range_agg(a_tstzrange), '{}') AS all_ranges, range_agg(a_tstzrange) FILTER (WHERE FALSE) AS none FROM ranges"},
+	},
+}
+
+// FreeTimeRow is a result row of FreeTime.
+type FreeTimeRow struct {
+	AllRanges []pgrange.Range[time.Time]
+	None      []pgrange.Range[time.Time]
+}
+
+// FreeTimeQuery is a FreeTime query that has not run yet.
+type FreeTimeQuery struct {
+	s *rt.State
+}
+
+// FreeTime starts the query at all.sql:158.
+func (q *Queries) FreeTime() *FreeTimeQuery {
+	s := rt.New(q.db, queryFreeTime)
+	h := &FreeTimeQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *FreeTimeQuery) One(ctx context.Context) (FreeTimeRow, error) {
+	return rt.One(ctx, q.s, func(r *FreeTimeRow) []any {
+		return []any{rt.ScanMultirange(&r.AllRanges, "timestamptz"), rt.ScanMultirange(&r.None, "timestamptz")}
+	})
+}

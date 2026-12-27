@@ -422,6 +422,11 @@ func TestRanges(t *testing.T) {
 			"c": {Type: data, Doc: schema.GoType{Import: "example.com/app/pgrange", Package: "pgrange", Name: "Meta"}}})},
 		File{Name: "r.sql", Queries: results(t, "-- name: R :exec\nDELETE FROM ranges WHERE a = :a", nil, map[string]check.Value{"a": {Type: stamps}})})
 	in.Catalog.Tables = append(in.Catalog.Tables, table("ranges", col("a", stamps), null("b", stamps)))
+	multi := numbers
+	multi.Multi = true
+	in.Files = append(in.Files, File{Name: "s.sql", Queries: results(t, "-- name: S :many\nSELECT 1 FROM docs WHERE a = :a AND b = :b AND c = :c AND d = :d",
+		map[string][]schema.Column{"S": {{Name: "a", Type: multi}, {Name: "b", Type: multi, NotNull: true}, {Name: "c", Type: array(numbers)}}},
+		map[string]check.Value{"a": {Type: multi}, "b": {Type: multi, Null: true}, "c": {Type: array(numbers)}, "d": {Type: array(numbers), Null: true}})})
 	files, err := Generate(in)
 	if err != nil {
 		t.Fatal(err)
@@ -429,7 +434,13 @@ func TestRanges(t *testing.T) {
 	words := func(name string) string { return strings.Join(strings.Fields(string(files[name])), " ") }
 	for name, want := range map[string][]string{
 		"models.go": {`"example.com/app/gen/pgrange" "time"`, "type Range struct { A pgrange.Range[time.Time] B *pgrange.Range[time.Time] }"},
-		"r_sql.go":  {`"time"`, "R(a pgrange.Range[time.Time])"},
+		"s_sql.go": {
+			"A []pgrange.Range[int32] B []pgrange.Range[int32] C []pgrange.Range[int32] }",
+			"S(a []pgrange.Range[int32], b []pgrange.Range[int32], c []pgrange.Range[int32], d []pgrange.Range[int32])",
+			`rt.SetMultirange(s, 0, a, "int4") rt.SetNullMultirange(s, 1, b, "int4") rt.SetRangeArray(s, 2, c, "int4") rt.SetNullRangeArray(s, 3, d, "int4")`,
+			`rt.ScanMultirange(&r.A, "int4"), rt.ScanMultirange(&r.B, "int4"), rt.ScanRangeArray(&r.C, "int4")`,
+		},
+		"r_sql.go": {`"time"`, "R(a pgrange.Range[time.Time])"},
 		"q_sql.go": {
 			"Q(pgrange pgrange.Range[int32], b *pgrange.Range[int32], c pgrange2.Meta)",
 			`rt.SetRange(s, 0, pgrange, "int4") rt.SetNullRange(s, 1, b, "int4") rt.SetJSON(s, 2, c)`,
@@ -494,6 +505,18 @@ func TestTimes(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s is missing in\n%s", want, got)
 		}
+	}
+	vet(t, files)
+}
+
+// TestOnlyRanges has no array, but the code for ranges needs that for arrays.
+func TestOnlyRanges(t *testing.T) {
+	in := input()
+	in.Catalog = &schema.Catalog{Tables: []schema.Table{table("stays", col("a", schema.Type{DB: "int4range", Go: "pgrange.Range[int32]", Range: "int4"}))}}
+	in.IDs = nil
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
 	}
 	vet(t, files)
 }

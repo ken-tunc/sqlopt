@@ -58,3 +58,4 @@ query/times.go origin: s.lo >= a.conflicts[0].lo => > # the first token is the w
 query/filters.go relationFilters: r.pos >= w.hi => > # w.hi is a comma or a keyword, never a relation
 query/filters.go relationFilters: w.scope.lo <= r.pos => < # the statement starts with a keyword, never with a relation
 query/filters.go relationFilters: r.pos < w.scope.hi => <= # a parenthesis or the end of the query
+rt/range.go splitMultirange: literal 1 + 1 # -2 also means all of them

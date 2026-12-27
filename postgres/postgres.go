@@ -288,13 +288,14 @@ func (s *session) loadTypes(ctx context.Context) error {
 			out.Go, out.Enum = "string", t.Name
 		case t.Element != 0:
 			e := resolve(byOID[t.Element])
-			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" && !e.Array && e.Range == "" {
-				out.Go, out.Enum, out.Array = e.Go, e.Enum, true
+			if e.Go != "time.Time" && e.Go != "[]byte" && e.Go != "" && !e.Array && !e.Multi {
+				out.Go, out.Enum, out.Range, out.Array = e.Go, e.Enum, e.Range, true
 			}
 		case t.BuiltIn:
 			out.Go = goTypes[t.Name]
 			out.JSON = t.Name == "json" || t.Name == "jsonb"
-			if out.Range = rangeTypes[t.Name]; out.Range != "" {
+			out.Multi = t.Kind == "m"
+			if out.Range = rangeTypes[strings.ReplaceAll(t.Name, "multirange", "range")]; out.Range != "" {
 				out.Go = "pgrange.Range[" + goTypes[out.Range] + "]"
 			}
 		}

@@ -192,7 +192,7 @@ needs real data. For each query:
 - A value may be NULL only if it is stored in nullable columns and used nowhere
   else. Compared with a column, NULL would match nothing.
 - A nil slice is an empty array or an empty `bytea`, except where the value may be
-  NULL.
+  NULL. For a multirange, nil is an error instead, see [Ranges](#ranges).
 - `numeric` is a `string`: Go has no decimal type, and a float loses digits.
 - `timestamp` and `date` have no time zone. The clock time of a `time.Time` is
   stored as it is; what comes back is in UTC.
@@ -301,8 +301,19 @@ What to know about the values:
 `period @> :at` takes a range, because PostgreSQL gives a value without a type that of the
 other side. To look for a point in time, write `period @> :at::timestamptz`.
 
-Not supported yet are multiranges, arrays of ranges, and types made with
-`CREATE TYPE ... AS RANGE`.
+A multirange, such as `tstzmultirange`, is a slice: `[]pgrange.Range[time.Time]`. So is an
+array of ranges, such as `tstzrange[]`. The rules above hold for every range in them.
+
+- PostgreSQL sorts the ranges of a multirange, joins those that touch or overlap, and
+  drops empty ones. An array stays as it is.
+- A nil slice is NULL where the value may be NULL. Elsewhere it is an error for a
+  multirange, because `periods @> '{}'` is true for every row. If a multirange is to
+  contain nothing, use an empty slice that is not nil. For an array of ranges, nil is an
+  empty array, as for other arrays.
+- What is read is nil for NULL, and an empty slice for a multirange or an array without
+  ranges.
+
+Not supported are arrays of multiranges, and types made with `CREATE TYPE ... AS RANGE`.
 
 ### SQLite
 
@@ -558,6 +569,8 @@ What to know about the theorems on whole queries:
 - Random documents are stored in JSON columns in every way that sqlopt recognises, and must
   come back the same. With one unknown field added at a random place, reading them must
   fail and name the field.
+- Random multiranges, with ranges out of order, touching or empty, must come back joined
+  and in order. PostgreSQL's `unnest` has to give the same ranges.
 - Random ranges, also empty ones and those without bounds, are sent and read in sessions
   with different settings for `TimeZone` and `DateStyle`. `lower()`, `upper()` and similar
   functions have to confirm what PostgreSQL has stored.
