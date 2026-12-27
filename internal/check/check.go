@@ -70,7 +70,7 @@ type Desc struct {
 // Options say what to insist on.
 type Options struct {
 	Placeholder string
-	Require     map[string]string // table -> column, as in query.Options
+	Classes     schema.Classes // as in query.Options
 	IDs         schema.IDs
 	Docs        schema.Docs
 	// Sampled queries may have too many combinations to check them all.
@@ -262,6 +262,27 @@ func (c *checker) cuts(ctx context.Context, written string, d *Desc) error {
 	return nil
 }
 
+// setting returns the one that lists a table, if its rows belong to tenants.
+func (c *checker) setting(table string) string {
+	if c.Classes.Require[table] != "" {
+		return "require"
+	}
+	if c.Classes.Through[table].Column != "" {
+		return "through"
+	}
+	return ""
+}
+
+// invoker reports whether row-level security works behind a view as it does
+// without it. The rights of its owner may not be limited, and a partition has
+// policies of its own. They do not count if the view names the table above it.
+func (c *checker) invoker(t *schema.Table) bool {
+	return t.Invoker && !slices.ContainsFunc(t.Named, func(name string) bool {
+		r := c.s.Catalog().Table(name)
+		return r != nil && (r.View && !r.Invoker || r.Below && !c.Classes.Guarded[name])
+	})
+}
+
 // tables makes sure that package query has seen every use of a listed table.
 func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 	used, err := c.s.Tables(ctx, written, d.Params)
@@ -280,18 +301,24 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 		if known := c.s.Catalog().Table(name); known != nil {
 			t = *known
 		}
-		if c.Require[name] != "" {
+		if setting := c.setting(name); setting != "" {
 			if !seen[name] {
-				return c.fail(c.q.Line, "%s is used in a way that sqlopt cannot check (it is listed under require)", name)
+				return c.fail(c.q.Line, "%s is used in a way that sqlopt cannot check (it is listed under %s)", name, setting)
 			}
 			if t.Replaces {
-				return c.fail(c.q.Line, "%s has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under require); remove it there", name)
+				return c.fail(c.q.Line, "%s has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under %s); remove it there", name, setting)
 			}
 			continue
 		}
+		if c.Classes.Guarded[name] {
+			continue
+		}
 		for _, r := range t.Reads {
-			if c.Require[r] != "" {
-				return c.fail(c.q.Line, "%s shows rows of %s, which is listed under require; list %s too", name, r, name)
+			if setting := c.setting(r); setting != "" {
+				return c.fail(c.q.Line, "%s shows rows of %s, which is listed under %s; list %s under require", name, r, setting, name)
+			}
+			if c.Classes.Guarded[r] && !c.invoker(&t) {
+				return c.fail(c.q.Line, "%s shows rows of %s without its row-level security; a view needs security_invoker = true, a partition its own policies", name, r)
 			}
 		}
 	}

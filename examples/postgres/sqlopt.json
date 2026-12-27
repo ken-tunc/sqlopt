@@ -5,6 +5,8 @@
   "package": "gen",
   "import": "github.com/ken-tunc/sqlopt/examples/postgres/db/gen",
   "require": {"documents": "org_id"},
+  "through": {"shares": "document_id", "favorites": "document_id"},
+  "shared": ["users"],
   "types": {
     "documents.org_id": "OrgID",
     "favorites.folder_id": "FolderID"

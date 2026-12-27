@@ -374,9 +374,10 @@ func (c *compiler) overlooked(listed func(name string) bool) error {
 }
 
 // required checks that every use of a listed table is filtered by the listed
-// column, by a condition that no @opt can remove.
-func (c *compiler) required(req map[string]string) error {
-	if err := c.overlooked(func(name string) bool { return req[strings.ToLower(name)] != "" }); err != nil {
+// column, or tied to a parent that is, by a condition that no @opt can remove.
+func (c *compiler) required(l listed) error {
+	req := l.require
+	if err := c.overlooked(l.has); err != nil {
 		return err
 	}
 	ok := map[*tableRef]bool{}
@@ -398,15 +399,24 @@ func (c *compiler) required(req map[string]string) error {
 		}
 	}
 	for _, a := range c.arms {
-		col := func(lo, hi int) *tableRef { // alias.column of a listed table
-			var r *tableRef
-			var name string
+		for _, r := range a.refs {
+			if l.guarded[strings.ToLower(r.table)] { // identity knows if something else has the name
+				ok[r] = true
+			}
+		}
+	}
+	for _, a := range c.arms {
+		column := func(lo, hi int) (*tableRef, string) { // alias.column
 			switch {
 			case hi-lo == 3 && c.toks[lo+1].punct("."):
-				r, name = find(a, c.id(lo)), c.id(lo+2)
+				return find(a, c.id(lo)), c.id(lo + 2)
 			case hi-lo == 1 && len(a.refs) == 1 && a.parent == nil:
-				r, name = a.refs[0], c.id(lo)
+				return a.refs[0], c.id(lo)
 			}
+			return nil, ""
+		}
+		col := func(lo, hi int) *tableRef { // the same, of a listed table
+			r, name := column(lo, hi)
 			if r == nil || req[strings.ToLower(r.table)] != name {
 				return nil
 			}
@@ -439,10 +449,55 @@ func (c *compiler) required(req map[string]string) error {
 				}
 			}
 		}
+		// tie reads one condition for the links of children. An equal key of a
+		// parent, or of another child of it, is enough.
+		tie := func(s span, only *tableRef) {
+			items, op := c.splitBool(s.lo, s.hi)
+			if op == "or" || op == "mixed" {
+				return
+			}
+			for _, it := range items {
+				if c.itemMark(it) != 0 {
+					continue
+				}
+				add := func(lo, hi int, from func(key string) *tableRef) {
+					r, name := column(lo, hi)
+					key, child := c.identity(l, r, name)
+					if !child || !slices.Contains(a.refs, r) || only != nil && only != r {
+						return
+					}
+					edges = append(edges, edge{from(key), r})
+				}
+				same := func(s span) func(string) *tableRef {
+					return func(key string) *tableRef {
+						r, name := column(s.lo, s.hi)
+						if got, _ := c.identity(l, r, name); got != key {
+							return nil
+						}
+						return r
+					}
+				}
+				left, right := c.sides(it)
+				add(left.lo, left.hi, same(right))
+				add(right.lo, right.hi, same(left))
+				for i := range c.top(it.lo, it.hi) {
+					if c.word(i, "in") {
+						add(it.lo, i, func(key string) *tableRef { return c.subquery(l, i+1, it.hi, key) })
+					}
+				}
+			}
+		}
 		scan(a.where, nil)
+		tie(a.where, nil)
 		for _, r := range a.refs {
-			if !r.outer {
-				scan(r.on, r)
+			if r.outer {
+				continue
+			}
+			scan(r.on, r)
+			if r.inner && c.owner[r.pos] == 0 {
+				tie(r.on, nil) // it is always there, so it filters everything before it too
+			} else {
+				tie(r.on, r)
 			}
 		}
 	}
@@ -461,6 +516,14 @@ func (c *compiler) required(req map[string]string) error {
 			}
 			if col := req[strings.ToLower(r.table)]; col != "" && !ok[r] {
 				return c.fail(r.pos, "%s needs the condition %s.%s = :param without @opt (it is listed under require)", r.table, r.alias, col)
+			}
+			if link := l.through[strings.ToLower(r.table)]; link.Column != "" {
+				if r.renamed {
+					return c.fail(r.pos, "%s is listed under through, so its columns cannot be renamed", r.table)
+				}
+				if !ok[r] {
+					return c.fail(r.pos, "%s must be tied to its parent %s without @opt: join it ON %s.%s = %s.%s, or write %s.%s IN (SELECT p.%s FROM %s p WHERE ...) (it is listed under through)", r.table, link.Parent, link.Parent, link.Ref, r.alias, link.Column, r.alias, link.Column, link.Ref, link.Parent)
+				}
 			}
 		}
 	}
@@ -482,19 +545,24 @@ func (c *compiler) value(lo, hi int) bool { return hi-lo == 1 && c.toks[lo].kind
 
 // upserts checks that ON CONFLICT DO UPDATE on a listed table cannot change a
 // row of another tenant, which the conflicting key may well belong to.
-func (c *compiler) upserts(req map[string]string) error {
+func (c *compiler) upserts(l listed) error {
 	for _, a := range c.arms {
-		col := req[strings.ToLower(a.target)]
+		col, setting := l.column(a.target)
 		if col == "" {
 			continue
 		}
 		if a.replace {
-			return c.fail(a.lo, "OR REPLACE on %s can delete rows of others (it is listed under require); use ON CONFLICT DO UPDATE", a.target)
+			return c.fail(a.lo, "OR REPLACE on %s can delete rows of others (it is listed under %s); use ON CONFLICT DO UPDATE", a.target, setting)
+		}
+		for i := range c.top(a.lo, a.hi) {
+			if c.word(i, "do") && c.word(i+1, "select") { // PostgreSQL 19
+				return c.fail(i, "ON CONFLICT DO SELECT on %s can return a row of others (it is listed under %s); use DO NOTHING and a query of its own", a.target, setting)
+			}
 		}
 		column := func(lo, hi int, table string) bool {
 			return hi-lo == 3 && c.id(lo) == table && c.punct(lo+1, ".") && c.id(lo+2) == col
 		}
-		value := func(lo, hi int) bool { return c.value(lo, hi) || column(lo, hi, "excluded") }
+		value := func(lo, hi int) bool { return setting == "require" && c.value(lo, hi) || column(lo, hi, "excluded") }
 		for _, w := range a.updates {
 			fine := false
 			items, op := c.splitBool(w.lo, w.hi)
@@ -506,6 +574,9 @@ func (c *compiler) upserts(req map[string]string) error {
 				fine = fine || column(l.lo, l.hi, a.as) && value(r.lo, r.hi) || column(r.lo, r.hi, a.as) && value(l.lo, l.hi)
 			}
 			if !fine {
+				if setting == "through" {
+					return c.fail(a.lo, "ON CONFLICT DO UPDATE on %s needs WHERE %s.%s = excluded.%s, without @opt (it is listed under through)", a.target, a.as, col, col)
+				}
 				return c.fail(a.lo, "ON CONFLICT DO UPDATE on %s needs WHERE %s.%s = excluded.%s or a :param, without @opt (it is listed under require)", a.target, a.as, col, col)
 			}
 		}

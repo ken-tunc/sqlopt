@@ -72,14 +72,14 @@ func seed(t *testing.T, db *gen.DB, r *rand.Rand, t0 time.Time) *world {
 			w.docs = append(w.docs, d)
 			for _, u := range w.users {
 				if r.Intn(4) == 0 {
-					must(tx.AddShare(d.ID, u).Exec(ctx))
+					must(tx.AddShare(d.OrgID, d.ID, u).Exec(ctx))
 					w.shares[share{d.ID, u}] = true
 				}
 			}
 			for f := gen.FolderID(1); f <= 2; f++ {
 				if r.Intn(2) == 0 {
 					at := t0.Add(time.Duration(r.Intn(5)) * time.Hour)
-					must(tx.AddFavorite(f, d.ID, at).Exec(ctx))
+					must(tx.AddFavorite(f, d.OrgID, d.ID, at).Exec(ctx))
 					w.favs[favorite{f, d.ID}] = at
 				}
 			}

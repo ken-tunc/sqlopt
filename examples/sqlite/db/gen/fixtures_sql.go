@@ -95,15 +95,17 @@ func (q *AddDocQuery) One(ctx context.Context) (Document, error) {
 var queryAddShare = &rt.Query{
 	Name:        "AddShare",
 	Placeholder: "?",
-	Params:      []string{"document_id", "user_id"},
+	Params:      []string{"org_id", "document_id", "user_id"},
 	Frags: []rt.Frag{
 		{},
 	},
 	Body: []rt.Node{
-		{Kind: rt.Text, Text: "\nINSERT INTO shares (document_id, user_id) VALUES ("},
+		{Kind: rt.Text, Text: "\nINSERT INTO shares (document_id, user_id) VALUES ((SELECT d.id FROM documents d WHERE d.org_id = "},
 		{Kind: rt.Param, Param: 0},
-		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Text, Text: " AND d.id = "},
 		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: "), "},
+		{Kind: rt.Param, Param: 2},
 		{Kind: rt.Text, Text: ")"},
 	},
 }
@@ -114,10 +116,11 @@ type AddShareQuery struct {
 }
 
 // AddShare starts the query at fixtures.sql:9.
-func (q *Queries) AddShare(documentID DocumentID, userID UserID) *AddShareQuery {
+func (q *Queries) AddShare(orgID OrgID, documentID DocumentID, userID UserID) *AddShareQuery {
 	s := rt.New(q.db, queryAddShare)
-	s.Set(0, documentID)
-	s.Set(1, userID)
+	s.Set(0, orgID)
+	s.Set(1, documentID)
+	s.Set(2, userID)
 	h := &AddShareQuery{s: s}
 	return h
 }
@@ -128,17 +131,19 @@ func (q *AddShareQuery) Exec(ctx context.Context) (int64, error) { return rt.Exe
 var queryAddFavorite = &rt.Query{
 	Name:        "AddFavorite",
 	Placeholder: "?",
-	Params:      []string{"folder_id", "document_id", "added_at"},
+	Params:      []string{"folder_id", "org_id", "document_id", "added_at"},
 	Frags: []rt.Frag{
 		{},
 	},
 	Body: []rt.Node{
 		{Kind: rt.Text, Text: "\nINSERT INTO favorites (folder_id, document_id, added_at) VALUES ("},
 		{Kind: rt.Param, Param: 0},
-		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Text, Text: ", (SELECT d.id FROM documents d WHERE d.org_id = "},
 		{Kind: rt.Param, Param: 1},
-		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Text, Text: " AND d.id = "},
 		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: "), "},
+		{Kind: rt.Param, Param: 3},
 		{Kind: rt.Text, Text: ")"},
 	},
 }
@@ -149,11 +154,12 @@ type AddFavoriteQuery struct {
 }
 
 // AddFavorite starts the query at fixtures.sql:12.
-func (q *Queries) AddFavorite(folderID FolderID, documentID DocumentID, addedAt time.Time) *AddFavoriteQuery {
+func (q *Queries) AddFavorite(folderID FolderID, orgID OrgID, documentID DocumentID, addedAt time.Time) *AddFavoriteQuery {
 	s := rt.New(q.db, queryAddFavorite)
 	s.Set(0, folderID)
-	s.Set(1, documentID)
-	rt.SetTime(s, 2, addedAt, "2006-01-02 15:04:05.000")
+	s.Set(1, orgID)
+	s.Set(2, documentID)
+	rt.SetTime(s, 3, addedAt, "2006-01-02 15:04:05.000")
 	h := &AddFavoriteQuery{s: s}
 	return h
 }

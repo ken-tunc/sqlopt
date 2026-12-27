@@ -17,7 +17,10 @@ import (
 var ctx = context.Background()
 
 // fake is a database with the tables docs (id, org) and users (id).
-type fake struct{ closeErr error }
+type fake struct {
+	closeErr error
+	guarded  bool // docs has row-level security
+}
 
 func (fake) Lex() query.LexOptions { return query.LexOptions{} }
 func (fake) Placeholder() string   { return "$" }
@@ -39,10 +42,10 @@ func (f fake) Open(_ context.Context, ddl string) (check.Session, error) {
 }
 func (f fake) Close() error { return f.closeErr }
 
-func (fake) Catalog() *schema.Catalog {
+func (f fake) Catalog() *schema.Catalog {
 	number := schema.Type{DB: "bigint", Go: "int64"}
 	return &schema.Catalog{Tables: []schema.Table{
-		{Name: "docs", PrimaryKey: []string{"id"}, Columns: []schema.Column{{Table: "docs", Name: "id", Type: number, NotNull: true}, {Table: "docs", Name: "org", Type: number, NotNull: true},
+		{Name: "docs", Guarded: f.guarded, Path: `"App".docs`, PrimaryKey: []string{"id"}, Columns: []schema.Column{{Table: "docs", Name: "id", Type: number, NotNull: true}, {Table: "docs", Name: "org", Type: number, NotNull: true},
 			{Table: "docs", Name: "meta", Type: schema.Type{DB: "json", Go: "[]byte", JSON: true}}, {Table: "docs", Name: "more", Type: schema.Type{DB: "json", Go: "[]byte", JSON: true}}}},
 		{Name: "users", PrimaryKey: []string{"id"}, Columns: []schema.Column{{Table: "users", Name: "id", Type: number, NotNull: true}}},
 	}}
@@ -64,7 +67,10 @@ func (f fake) Describe(_ context.Context, sql string) (*check.Desc, error) {
 func (fake) Canonical(context.Context, string, []schema.Type) (string, error) { return "", nil }
 func (fake) Tables(context.Context, string, []schema.Type) ([]string, error)  { return nil, nil }
 
-const config = `{"schema": "schema.sql", "queries": "sql", "out": "gen", "package": "gen", "import": "example.com/app/gen"`
+const (
+	bare   = `{"schema": "schema.sql", "queries": "sql", "out": "gen", "package": "gen", "import": "example.com/app/gen"`
+	config = bare + `, "shared": ["*"]`
+)
 
 // project writes files, and the rest of a small project that works.
 func project(t *testing.T, files map[string]string) string {
@@ -99,6 +105,18 @@ func sqlopt(dir, command string) (status int, stdout, stderr string) {
 	var out, errs bytes.Buffer
 	status = Main(ctx, fake{}, []string{"/bin/sqlopt-fake", command, filepath.Join(dir, "sqlopt.json")}, &out, &errs)
 	return status, out.String(), errs.String()
+}
+
+// TestGuarded leaves docs to the database, which Check has to verify.
+func TestGuarded(t *testing.T) {
+	dir := project(t, map[string]string{"sqlopt.json": bare + `, "shared": ["users"]}`})
+	var out, errs bytes.Buffer
+	if status := Main(ctx, fake{guarded: true}, []string{"sqlopt-fake", "gen", filepath.Join(dir, "sqlopt.json")}, &out, &errs); status != 0 {
+		t.Fatal(errs.String())
+	}
+	if src, err := os.ReadFile(filepath.Join(dir, "gen/db.go")); err != nil || !strings.Contains(string(src), `[]string{"\"App\".docs"}`) {
+		t.Error(err, string(src))
+	}
 }
 
 func TestGenerate(t *testing.T) {
@@ -185,9 +203,11 @@ func TestErrors(t *testing.T) {
 		{"no schema", map[string]string{"sqlopt.json": strings.Replace(config, "schema.sql", "x.sql", 1) + "}"}, "x.sql: no such file"},
 		{"bad schema", map[string]string{"schema.sql": "bad"}, "schema.sql: syntax error"},
 		{"no queries", map[string]string{"sqlopt.json": strings.Replace(config, `"sql"`, `"nosql"`, 1) + "}"}, "nosql: no such file"},
-		{"unknown required column", map[string]string{"sqlopt.json": config + `, "require": {"docs": "x"}}`}, "require: no column docs.x"},
-		{"required column without a type", map[string]string{"sqlopt.json": config + `, "require": {"docs": "org"}}`}, "docs.org has no Go type of its own"},
-		{"required", map[string]string{"sqlopt.json": config + `, "require": {"docs": "org"}, "types": {"docs.org": "OrgID"}}`}, "docs needs the condition docs.org = :param"},
+		{"unknown required column", map[string]string{"sqlopt.json": bare + `, "require": {"docs": "x"}}`}, "require: no column docs.x"},
+		{"required column without a type", map[string]string{"sqlopt.json": bare + `, "require": {"docs": "org"}}`}, "docs.org has no Go type of its own"},
+		{"required", map[string]string{"sqlopt.json": bare + `, "require": {"docs": "org"}, "shared": ["users"], "types": {"docs.org": "OrgID"}}`}, "docs needs the condition docs.org = :param"},
+		{"no class", map[string]string{"sqlopt.json": bare + "}"}, "table docs is not listed under require, through or shared\ntable users is not listed"},
+		{"through nothing", map[string]string{"sqlopt.json": bare + `, "through": {"docs": "id"}, "shared": ["users"]}`}, "through: docs.id has no foreign key"},
 		{"bad type", map[string]string{"sqlopt.json": config + `, "types": {"docs.x": "X"}}`}, `no column "docs.x"`},
 		{"every error is shown 1", map[string]string{"sql/a.sql": "SELECT", "sql/c.sql": "-- name: C :many\nSELECT broken"}, "a.sql:1: "},
 		{"every error is shown 2", map[string]string{"sql/a.sql": "SELECT", "sql/c.sql": "-- name: C :many\nSELECT broken"}, "c.sql:1: C: the database rejects the query"},
@@ -212,7 +232,7 @@ func TestErrors(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	args := []string{"sqlopt-fake", "gen", filepath.Join(project(t, nil), "sqlopt.json")}
-	if status := Main(ctx, fake{errors.New("still in use")}, args, &stderr, &stderr); status != 1 || !strings.Contains(stderr.String(), "still in use") {
+	if status := Main(ctx, fake{closeErr: errors.New("still in use")}, args, &stderr, &stderr); status != 1 || !strings.Contains(stderr.String(), "still in use") {
 		t.Error("the scratch database was not removed, and nobody noticed")
 	}
 }

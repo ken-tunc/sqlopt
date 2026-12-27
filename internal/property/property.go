@@ -27,11 +27,11 @@ type DB struct {
 
 // Read parses and checks one query. Its tables need not be connected.
 func (d DB) Read(src string, require map[string]string) (*check.Result, error) {
-	return d.read(src, check.Options{Require: require, Unconnected: true})
+	return d.read(src, check.Options{Classes: schema.Classes{Require: require}, Unconnected: true})
 }
 
 func (d DB) read(src string, o check.Options) (*check.Result, error) {
-	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+src, query.Options{Lex: d.Dialect.Lex(), Require: o.Require})
+	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+src, query.Options{Lex: d.Dialect.Lex(), Require: o.Classes.Require, Through: o.Classes.Through, Guarded: o.Classes.Guarded})
 	if err != nil {
 		return nil, err
 	}

@@ -39,6 +39,7 @@ need-dsn:
 # Write the generated code of the examples and of the round-trip tests again.
 generate: need-dsn generate-sqlite
 	$(PG) gen internal/roundtrip/sqlopt.json
+	$(PG) gen internal/rowsecurity/sqlopt.json
 	$(PG) gen ../examples/postgres/sqlopt.json
 
 # With SQLOPT_SCALE=10, "make postgres" and "make sqlite" run ten times as many
@@ -46,6 +47,7 @@ generate: need-dsn generate-sqlite
 postgres: need-dsn
 	cd postgres && go vet ./... && go test ./...
 	$(PG) check internal/roundtrip/sqlopt.json
+	$(PG) check internal/rowsecurity/sqlopt.json
 	$(PG) check ../examples/postgres/sqlopt.json
 	cd examples/postgres && go vet ./... && go test ./...
 

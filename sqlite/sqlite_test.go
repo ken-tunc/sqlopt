@@ -70,6 +70,8 @@ func TestWrites(t *testing.T)      { property.Writes(t, opener) }
 func TestFilters(t *testing.T)     { property.Filters(t, opener(t)) }
 func TestUnconnected(t *testing.T) { property.Unconnected(t, opener(t)) }
 func TestConnections(t *testing.T) { property.Connections(t, opener(t)) }
+func TestChildren(t *testing.T)    { property.Children(t, opener(t), false) }
+func TestChildWrites(t *testing.T) { property.ChildWrites(t, opener(t)) }
 
 func TestCatalog(t *testing.T) {
 	s := open(t, `
@@ -531,4 +533,25 @@ func TestJSONTypes(t *testing.T) {
 func TestTransactions(t *testing.T) {
 	kept, _, _ := pools(t, "")
 	property.Transactions(t, kept, Dialect{}.Placeholder(), "INSERT OR ROLLBACK INTO numbers (n) VALUES (:n)")
+}
+
+// TestNumbered finds the columns in which SQLite stores a new number for NULL. A
+// child without a parent would get the number of any row there.
+func TestNumbered(t *testing.T) {
+	s := open(t, `CREATE TABLE a (id INTEGER PRIMARY KEY NOT NULL); CREATE TABLE b (id INT PRIMARY KEY NOT NULL); CREATE TABLE c (id INTEGER PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE d (x INTEGER, y INTEGER, PRIMARY KEY (x, y)); CREATE TABLE e (x INTEGER NOT NULL); CREATE TABLE f (x TEXT, Id INTEGER, PRIMARY KEY (id)); CREATE VIEW v AS SELECT id FROM a;`)
+	for table, want := range map[string]string{"a": "id", "b": "", "c": "", "d": "", "e": "", "f": "id", "v": ""} {
+		got := s.cat.Table(table)
+		if got.Numbered != want || got.View != (table == "v") {
+			t.Errorf("%s: %q, view %t", table, got.Numbered, got.View)
+		}
+		if table == "v" {
+			continue
+		}
+		column := got.Columns[len(got.Columns)-1].Name
+		err := s.conn.Exec("INSERT INTO " + table + " (" + column + ") VALUES (NULL)")
+		if n, _ := s.rows("SELECT count(" + column + ") FROM " + table); (n[0][0] == "1") != (want != "") {
+			t.Errorf("%s: %s numbers, %v", table, n[0][0], err)
+		}
+	}
 }
