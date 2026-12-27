@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/ken-tunc/sqlopt/internal/schema"
 )
@@ -306,6 +308,26 @@ func TestOpen(t *testing.T) {
 	}
 	if err := s.Close(); err == nil {
 		t.Error("closing twice must be an error")
+	}
+}
+
+// TestReuseStatements checks that the driver prepares a text only once itself.
+func TestReuseStatements(t *testing.T) {
+	name, _, _ := Dialect{}.Driver()
+	db, err := sql.Open(name, dsn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	uses := 0
+	for range 3 { // the statement counts how often it ran before
+		if err := db.QueryRow("SELECT coalesce(sum(generic_plans + custom_plans), 0) FROM pg_prepared_statements WHERE statement LIKE '%coalesce(sum(%'").Scan(&uses); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if keeps := uses > 1; (Dialect{}).ReuseStatements() == keeps {
+		t.Errorf("the driver keeps statements: %v (%d uses)", keeps, uses)
 	}
 }
 

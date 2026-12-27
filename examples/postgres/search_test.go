@@ -380,6 +380,10 @@ func TestDoesNotCompile(t *testing.T) {
 		"key as a number":          {`db.SearchDocs(n, user, 3)`, "cannot use n"},
 		"key of another table":     {`db.GetDoc(org, user)`, "cannot use user"},
 		"forgotten required value": {`db.SearchDocs(1, 2)`, "not enough arguments"},
+		"option of database/sql":   {`db.Tx(nil, nil, &sql.TxOptions{ReadOnly: true})`, "undefined: sql"},
+		"option as a flag":         {`db.Tx(nil, nil, true)`, "cannot use true"},
+		"level without effect":     {`db.Tx(nil, nil, gen.ReadUncommitted)`, "undefined: gen.ReadUncommitted"},
+		"option of SQLite":         {`db.Tx(nil, nil, gen.Exclusive)`, "undefined: gen.Exclusive"},
 		"wrong value type":         {`q.InFolder("1")`, "cannot use"},
 	}
 	for name, c := range cases {

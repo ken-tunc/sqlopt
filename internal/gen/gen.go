@@ -32,6 +32,8 @@ type Input struct {
 	IDs         schema.IDs
 	Docs        schema.Docs
 	Files       []File
+	TxOptions   []check.TxOption
+	Reuse       bool // keep prepared statements
 }
 
 // File is one .sql file.
@@ -52,10 +54,13 @@ type generator struct {
 // Generate returns the files of the package by relative path.
 func Generate(in Input) (map[string][]byte, error) {
 	g := &generator{Input: in, files: map[string][]byte{}, decls: map[string]string{}}
-	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows"} {
+	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows", "TxOption"} {
 		g.decls[n] = "sqlopt itself"
 	}
 	g.names = map[string]string{"context": "context", "time": "time", "sql": "database/sql", "rt": in.Import + "/internal/rt"}
+	for _, o := range in.TxOptions {
+		g.decls[o.Name] = "sqlopt itself"
+	}
 	if err := g.models(); err != nil {
 		return nil, err
 	}
@@ -85,6 +90,9 @@ func Generate(in Input) (map[string][]byte, error) {
 	}
 	if g.docs {
 		g.files["internal/rt/json.go"] = append([]byte(Header), rt.JSONSource...)
+	}
+	if g.Reuse {
+		g.files["internal/rt/reuse.go"] = append([]byte(Header), rt.ReuseSource...)
 	}
 	return g.files, nil
 }
@@ -280,7 +288,23 @@ func (g *generator) handle(defs []string) error {
 		p.use(im)
 	}
 	p.imports[g.DriverPkg] = "_"
-	p.f(handleSource, g.Driver, strings.Join(defs, ", "))
+	open := "sql.Open"
+	if g.Reuse {
+		open = "rt.Open"
+	}
+	p.f(handleSource, open, g.Driver, strings.Join(defs, ", "))
+	p.f("// Every TxOption there is.\nconst (\n")
+	for i, o := range g.TxOptions {
+		if i > 0 {
+			p.f("\n")
+		}
+		p.f("// %s\n%s TxOption = %q\n", strings.ReplaceAll(o.Doc, "\n", "\n// "), o.Name, o.Name)
+	}
+	p.f(")\n\nvar txOptions = map[TxOption]sql.TxOptions{\n")
+	for _, o := range g.TxOptions {
+		p.f("%s: {%s},\n", o.Name, o.Value)
+	}
+	p.f("}\n")
 	return g.emit("db.go", p)
 }
 
@@ -305,7 +329,7 @@ type Tx struct{ Queries }
 
 // Open connects to the database.
 func Open(ctx context.Context, dsn string) (*DB, error) {
-	pool, err := sql.Open(%q, dsn)
+	pool, err := %s(%q, dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -326,9 +350,13 @@ func (db *DB) Check(ctx context.Context) error {
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back
-// otherwise.
-func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
-	tx, err := db.pool.BeginTx(ctx, nil)
+// otherwise. Without options, the defaults of the database apply.
+func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) error {
+	opts, err := rt.TxOptions(options, txOptions)
+	if err != nil {
+		return err
+	}
+	tx, err := db.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -338,6 +366,11 @@ func (db *DB) Tx(ctx context.Context, fn func(*Tx) error) error {
 	}
 	return tx.Commit()
 }
+
+// TxOption is a setting for one transaction, passed to DB.Tx. It is one of the
+// constants below; anything else is an error before the transaction starts.
+type TxOption string
+
 `
 
 // sameAsTable returns the model that has exactly these columns, or "".

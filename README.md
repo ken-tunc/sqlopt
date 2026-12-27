@@ -39,6 +39,16 @@ docs, err := q.All(ctx)
 `orgID` is an `OrgID` and `folderID` a `FolderID`: types that sqlopt generates, so
 that swapped arguments do not compile.
 
+A transaction takes options, such as the isolation level:
+
+```go
+err := db.Tx(ctx, func(tx *gen.Tx) error {
+	// tx has the same queries as db
+}, gen.Serializable, gen.ReadOnly)
+```
+
+Each database has [its own](SPEC.md#transactions).
+
 [examples/postgres](examples/postgres) and [examples/sqlite](examples/sqlite) are
 complete projects.
 
@@ -64,7 +74,7 @@ complete projects.
 | `types` | Go types for keys that have no foreign key |
 | `json` | Go types for JSON columns, such as `"documents.meta": "example.com/app/docmeta.Meta"` |
 | `sampled` | queries with too many combinations to check them all |
-| `allow_dirs`, `allow_imports` | exceptions from the import check |
+| `allow_dirs`, `allow_imports` | exceptions from `lint`, which looks for code that bypasses sqlopt or its own transaction |
 
 ```sh
 export SQLOPT_DSN=postgres://user:password@localhost/postgres

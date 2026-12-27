@@ -17,3 +17,8 @@ var ArraySource []byte
 //
 //go:embed json.go
 var JSONSource []byte
+
+// ReuseSource is copied too if statements are to be reused.
+//
+//go:embed reuse.go
+var ReuseSource []byte
