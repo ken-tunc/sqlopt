@@ -47,7 +47,8 @@ func TestReport(t *testing.T) {
 			m+"internal/model/model.go:1.1,2.2 9 0\n"+
 			m+"internal/property/property.go:1.1,2.2 9 0\n"+
 			m+"postgres/internal/testdb/testdb.go:1.1,2.2 9 0\n"+
-			m+"postgres/internal/roundtrip/gen/db.go:1.1,2.2 9 0\n",
+			m+"postgres/internal/roundtrip/gen/db.go:1.1,2.2 9 0\n"+
+			m+"postgres/internal/rowsecurity/gen/db.go:1.1,2.2 9 0\n",
 		"notes.txt", "not a profile")
 	base := profiles(t, "core.out", "mode: set\n"+
 		m+"internal/rt/rt.go:1.1,2.2 1 1\n"+
