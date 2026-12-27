@@ -2,8 +2,8 @@
 
 Plain SQL files, optional parts, typed Go code.
 
-> **Status: early development.** PostgreSQL and SQLite work. There is no
-> release yet, and names may still change.
+> **Status: beta.** PostgreSQL and SQLite work. The notation, `sqlopt.json` and the
+> generated code may still change; see [Versions](#versions).
 
 You write SQL that runs as it is. A comment marks what is optional:
 
@@ -66,6 +66,13 @@ complete projects.
 
 ## Usage
 
+Add the command to your project. Its version is then in your `go.mod`, so that every
+developer and CI generate the same code:
+
+```sh
+go get -tool github.com/ken-tunc/sqlopt/postgres/cmd/sqlopt-postgres@latest
+```
+
 `sqlopt.json` says where things are:
 
 ```json
@@ -94,16 +101,15 @@ complete projects.
 
 ```sh
 export SQLOPT_DSN=postgres://user:password@localhost/postgres
-sqlopt-postgres gen    # check the queries and write the Go code
-sqlopt-postgres check  # for CI: is the code up to date, does Go code bypass it?
+go tool sqlopt-postgres gen    # check the queries and write the Go code
+go mod tidy                    # after the first gen: adds what the generated code imports
+go tool sqlopt-postgres check  # for CI: is the code up to date, does Go code bypass it?
 ```
 
 `SQLOPT_DSN` names a server where sqlopt may create a scratch database, which it
-removes afterwards. Until the first release, build the command from a clone:
-`cd postgres && go build ./cmd/sqlopt-postgres`. sqlopt and the code it writes need
-Go 1.27 or later.
+removes afterwards. sqlopt and the code it writes need Go 1.27 or later.
 
-For SQLite, use `sqlopt-sqlite` from the directory `sqlite`. It needs no server and
+For SQLite, use `github.com/ken-tunc/sqlopt/sqlite/cmd/sqlopt-sqlite`. It needs no server and
 no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
 [SPEC.md](SPEC.md#sqlite) has the details.
 
@@ -122,6 +128,21 @@ one: `pgrange.Of(from, to)` is `[from,to)`. A range that was never set is an err
 
 Protect `sqlopt.json` and the CI configuration with a required review. They are
 what an author, human or AI, would have to change to get around the checks.
+
+## Versions
+
+While the version starts with `v0`, a new minor version (`v0.1.0` to `v0.2.0`) may need
+changes in your project, and the
+[release notes](https://github.com/ken-tunc/sqlopt/releases) say which. A patch version
+(`v0.1.0` to `v0.1.1`) does not.
+
+Run `gen` again after every update. The generated code contains everything it needs at
+run time, so a fix reaches your application only then.
+
+The commands are the interface. Do not import the Go packages of the modules
+`sqlopt/postgres` and `sqlopt/sqlite`; they change without notice.
+
+When you report a bug, add the output of `go tool sqlopt-postgres version`.
 
 ## Goals
 

@@ -156,6 +156,27 @@ jobs:
           cache: false
       - run: make mutate-postgres
 
+  release: # would a release of this commit work?
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQLOPT_DSN: postgres://postgres@localhost/postgres
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sh .github/release.sh v0.999.0 # nothing is pushed
+
   coverage:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

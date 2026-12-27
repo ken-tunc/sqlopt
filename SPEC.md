@@ -817,6 +817,9 @@ What to know about P10:
   without markers, `(d.owner_id = :viewer_id OR d.visibility = 'org')`, the tenant of a table that is not
   listed under `require`, or `(:title IS NULL OR d.title = :title)`.
 - That a table under `shared` really belongs to no tenant.
+- That a PostgreSQL table without any column is classified. If tables of tenants inherit
+  from it, `count(*)` on it counts the rows of all tenants
+  ([#39](https://github.com/ken-tunc/sqlopt/issues/39)).
 - That a row refers only to rows of its own tenant, if it has the tenant itself: a comment of
   tenant 2 can be stored for a document of tenant 1. No query shows it to tenant 1, but
   only a foreign key over both columns, `(org_id, document_id)`, prevents it.
