@@ -30,6 +30,18 @@ func classTable(name string, words ...string) Table {
 	return t
 }
 
+// TestTenantAliases finds the names that SQLite adds to an INTEGER PRIMARY KEY.
+func TestTenantAliases(t *testing.T) {
+	orgs := classTable("orgs", "id!", "oid")
+	orgs.Numbered = "id"
+	docs := classTable("docs", "id!", "org!")
+	docs.Numbered = "id"
+	got, err := FindClasses(&Catalog{Tables: []Table{orgs, docs}}, map[string]string{"orgs": "id", "docs": "org"}, nil, nil)
+	if want := map[string][]string{"orgs": {"rowid", "_rowid_"}}; err != nil || !reflect.DeepEqual(got.Aliases, want) {
+		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+}
+
 func TestClasses(t *testing.T) {
 	type names = map[string]string
 	docs := classTable("docs", "id!", "org!", "owner!>users.id")

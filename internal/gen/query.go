@@ -53,7 +53,7 @@ func (w *writer) children(frag int) (out []int) {
 
 func (w *writer) query() error {
 	switch w.r.Name {
-	case "Tx", "Close", "Check", "Queries":
+	case "Tx", "Close", "Check", "Queries", "ForTenant", "TenantQueries":
 		return fail(w.file, w.r, w.r.Line, errors.New("this name is reserved; choose another one"))
 	}
 	w.use("context")
@@ -205,8 +205,12 @@ func (w *writer) handle(frag int) error {
 	w.f("}\n\n")
 	body := set + fmt.Sprintf("h := &%s{s: s}\n%sreturn h\n", t, strings.Join(values, ""))
 	if frag == 0 {
-		w.f("// %s starts the query at %s.\nfunc (q *Queries) %s(%s) *%s {\ns := rt.New(q.db, %s)\n%s}\n\n",
-			w.r.Name, position(w.file, w.r.Line), w.r.Name, sig, t, w.def(), body)
+		on := "Queries"
+		if p := w.r.Tenant(); p >= 0 {
+			on, body = "TenantQueries", fmt.Sprintf("rt.SetTenant(s, %d, q.tenant)\n", p)+body
+		}
+		w.f("// %s starts the query at %s.\nfunc (q *%s) %s(%s) *%s {\ns := rt.New(q.db, %s)\n%s}\n\n",
+			w.r.Name, position(w.file, w.r.Line), on, w.r.Name, sig, t, w.def(), body)
 	} else {
 		w.f("// %s selects the fragment at %s.\nfunc (q *%s) %s(%s) *%s {\ns := q.s\ns.Select(%d)\n%s}\n\n",
 			fr.Name, position(w.file, fr.Line), w.handleType(fr.Parent), fr.Name, sig, t, frag, body)
@@ -227,6 +231,9 @@ func (w *writer) handle(frag int) error {
 func (w *writer) args(frag int) (sig, set string) {
 	used := map[string]bool{w.def(): true}
 	for _, p := range w.r.Frags[frag].Params {
+		if p == w.r.Tenant() {
+			continue
+		}
 		name, v := argName(w.r.Params[p]), w.r.Values[p]
 		for used[name] {
 			name += "_"

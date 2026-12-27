@@ -188,6 +188,70 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// TestTenant generates and lints a project whose docs belong to tenants.
+func TestTenant(t *testing.T) {
+	const settings = bare + `, "require": {"docs": "org"}, "shared": ["users"], "types": {"docs.org": "OrgID"}, "tenant_from": ["auth", "gone"]}`
+	call := func(pkg string) string {
+		return "package " + pkg + "\n\nimport \"example.com/app/gen\"\n\nfunc org(db *gen.DB) *gen.TenantDB { return db.ForTenant(1) }\n"
+	}
+	dir := project(t, map[string]string{
+		"sqlopt.json":       settings,
+		"sql/a.sql":         "-- name: ByOrg :many\nSELECT id FROM docs WHERE org = :org\n",
+		"sql/b.sql":         "-- name: Users :many\nSELECT id FROM users\n",
+		"auth/auth.go":      call("auth"),
+		"web/web_test.go":   call("web"),
+		"web/out_test.go":   call("web_test"),
+		"web/web.go":        "package web\n",
+		"auth/deep/deep.go": "package deep\n",
+	})
+	if status, _, errs := sqlopt(dir, "gen"); status != 0 {
+		t.Fatal(errs)
+	}
+	for name, want := range map[string]string{
+		"gen/a_sql.go": "func (q *TenantQueries) ByOrg() *ByOrgQuery {", "gen/b_sql.go": "func (q *Queries) Users() *UsersQuery {",
+		"gen/db.go": "func (db *DB) ForTenant(tenant OrgID) *TenantDB {",
+	} {
+		if src, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !strings.Contains(string(src), want) {
+			t.Errorf("no %q in %s: %v\n%s", want, name, err, src)
+		}
+	}
+	// What the fake driver replaces does not compile here.
+	put(t, dir, "gen/db.go", "package gen\n\ntype OrgID int64\ntype DB struct{}\ntype TenantDB struct{}\n\nfunc (*DB) ForTenant(OrgID) *TenantDB { return nil }\n")
+	for _, name := range []string{"gen/a_sql.go", "gen/b_sql.go", "gen/models.go", "gen/internal"} {
+		os.RemoveAll(filepath.Join(dir, name))
+	}
+	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
+		t.Fatal(errs)
+	}
+	// A //line comment does not make a test out of a file.
+	put(t, dir, "web/web.go", strings.Replace(call("web"), "func org(", "//line x_test.go:1\nfunc org2(", 1))
+	if status, _, errs := sqlopt(dir, "lint"); status != 1 || !strings.HasPrefix(errs, filepath.Join(dir, "web/web.go")+":6:49: ForTenant chooses the tenant") {
+		t.Errorf("got %d\n%s", status, errs)
+	}
+	put(t, dir, "web/web.go", strings.Replace(call("web"), "org(", "org2(", 1))
+	put(t, dir, "auth/deep/deep.go", call("deep"))
+	const found = ":5:48: ForTenant chooses the tenant, which only the packages under tenant_from may do; take a *TenantDB or *TenantTx as a parameter instead\n"
+	status, _, errs := sqlopt(dir, "lint")
+	if want := filepath.Join(dir, "auth/deep/deep.go") + found + strings.Replace(filepath.Join(dir, "web/web.go")+found, ":48:", ":49:", 1); status != 1 || errs != want {
+		t.Errorf("got %d\n%s\nwant\n%s", status, errs, want)
+	}
+
+	put(t, dir, "sqlopt.json", bare+`, "require": {"docs": "org", "users": "id"}}`)
+	if status, _, errs := sqlopt(dir, "gen"); status != 1 || !strings.Contains(errs, "require: docs.org has no Go type of its own") {
+		t.Error(errs)
+	}
+	put(t, dir, "sqlopt.json", bare+`, "require": {"docs": "org", "users": "id"}, "types": {"docs.org": "OrgID"}}`)
+	if status, _, errs := sqlopt(dir, "gen"); status != 1 || !strings.Contains(errs, "require: docs.org is OrgID and users.id is UserID, but there can be only one kind of tenant") {
+		t.Error(errs)
+	}
+	put(t, dir, "sqlopt.json", bare+`, "require": {"docs": "org", "users": "id"}, "types": {"docs.org": "UserID"}}`)
+	put(t, dir, "sql/b.sql", "-- name: User :many\nSELECT id FROM users WHERE id = :id\n")
+	os.RemoveAll(filepath.Join(dir, "gen"))
+	if status, _, errs := sqlopt(dir, "gen"); status != 0 {
+		t.Error(errs)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	many := "-- name: Many :many\nSELECT id FROM docs WHERE TRUE"
 	for i := range 13 {

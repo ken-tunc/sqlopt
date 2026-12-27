@@ -196,6 +196,21 @@ func TestMisuseIsAnError(t *testing.T) {
 	}
 }
 
+func TestSetTenant(t *testing.T) {
+	q := &Query{Name: "Q", Placeholder: "$", Params: []string{"org"}, Frags: []Frag{{}}, Body: []Node{{Kind: Param}}}
+	type orgID string
+	s := New(nil, q)
+	SetTenant(s, 0, orgID("a"))
+	if sql, args, err := s.SQL(); err != nil || sql != "$1" || !slices.Equal(args, []any{orgID("a")}) {
+		t.Error(sql, args, err)
+	}
+	s = New(nil, q)
+	SetTenant(s, 0, orgID(""))
+	if _, _, err := s.SQL(); err == nil || err.Error() != "Q: the tenant is not set; ForTenant needs the ID of one" {
+		t.Error(err)
+	}
+}
+
 func TestSharedName(t *testing.T) {
 	q := &Query{Name: "Q", Placeholder: "?", Params: []string{"a"}, Frags: []Frag{{}, {Name: "A"}}, Body: []Node{
 		{Kind: Opt, Frag: 1, Nodes: []Node{text("JOIN u ON u.a = "), param(0), text(" ")}},

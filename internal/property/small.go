@@ -540,6 +540,9 @@ func (g *smallGen) read(t *testing.T, d DB, src, org string) (*rt.Query, map[str
 		}
 		return nil, nil
 	}
+	if p := res.Tenant(); p >= 0 && res.Params[p] != "org" {
+		return nil, nil // the tests give only :org the number of a tenant
+	}
 	return res.Template(d.Dialect.Placeholder()), inOR(src)
 }
 

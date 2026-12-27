@@ -39,7 +39,7 @@ If a query has optional filters and no other, Go code must choose one. Otherwise
 `One` and `Exec` return an error that names them, and nothing is sent to the database:
 
 ```go
-q := db.SearchDocs(orgID)
+q := db.SearchDocs() // db is a *gen.TenantDB
 if title != "" {
 	q.TitleLike(title)
 } else {
@@ -88,7 +88,7 @@ database confirms".
 | G4. `@opt` inside an OR, on a condition of an AND or on a JOIN of a subquery | forgetting it widens a permission |
 | G5. One name on both an OR condition and anything else | forgetting it can widen the result |
 | G6. A part that is always present uses an optional alias | the query breaks when the JOIN is left out |
-| G7. A table listed under `require` without its condition, or with an optional one; one listed under `through` that is not tied to its parent | rows of other tenants become visible |
+| G7. A table listed under `require` without its condition, or with an optional one; one listed under `through` that is not tied to its parent; a query about two tenants, or one that writes another tenant into a row | rows of other tenants become visible, or a row goes to another tenant |
 | G8. UPDATE or DELETE without a required condition that uses a value | every row can change |
 | G9. More fragment combinations than can be checked | an unchecked combination fails in production |
 | G10. A name in a subquery that is a column of a table outside, without that table before it | `d.id IN (SELECT id FROM shares ...)` compares `d.id` with itself |
@@ -226,7 +226,7 @@ Every table must be listed in `sqlopt.json` under one of these settings. `gen` a
 
 | Setting | The rows | Rule for queries (G7) |
 |---|---|---|
-| `require` | have the tenant in this column | every use compares the column with a value |
+| `require` | have the tenant in this column | every use compares the column with the tenant |
 | `through` | belong to the tenant of the row that this foreign key refers to | every use is tied to one of the parent, which has a rule of its own |
 | `shared` | belong to no tenant | none |
 
@@ -261,7 +261,23 @@ a.document_id IN (SELECT d.id FROM documents d WHERE ...)     -- a single SELECT
   `WHERE attachments.document_id = excluded.document_id`. `ON CONFLICT DO SELECT` of
   PostgreSQL 19 is rejected for tables under `require` and `through`.
 
+The tenant is one `:param` in the whole query, and the only thing that goes into a column
+under `require`:
+
+- A query in which such columns must equal two different values, `:org` and `:other`, is
+  rejected. Write two queries, and run them in one transaction if they belong together.
+  Further comparisons that only take rows away, such as `d.org_id <> :other`, are accepted.
+- INSERT writes the `:param` itself, or the column under `require` of a table that the SELECT
+  reads: `VALUES (:org_id, ...)`, `SELECT d.org_id, ... FROM documents d WHERE d.org_id = :org_id`.
+  A cast to the type of the column is accepted, as in `CAST(:org_id AS bigint)`. A constant, an
+  expression such as `:org_id + 1`, and a column of another table are not.
+- INSERT must name its columns. If it leaves out the column under `require`, the row gets the
+  default of the schema. That is how a new tenant gets its number, when `orgs.id` is listed.
+- UPDATE and `ON CONFLICT DO UPDATE` cannot change the column, also not as `rowid` in SQLite.
+
 What the settings themselves must satisfy:
+
+- All columns under `require` have the same Go type, because there is one kind of tenant.
 
 - The column under `through` has a foreign key of its own to a table that is not shared.
 - The column under `require` has no foreign key to such a table, unless that is the tenant
@@ -273,6 +289,55 @@ What the settings themselves must satisfy:
   rejected where it is used, until it is listed under `require` with its own column.
   The same goes for partitions; list the partitioned table. A table that inherits from a
   shared one needs an entry of its own.
+
+#### Where the tenant comes from
+
+A condition on the tenant is worth as much as the value it gets. An ID that the user has sent
+is a value like any other. So the generated methods do not take the tenant. It is chosen in one
+place, next to the code that verifies who is asking:
+
+```go
+org := db.ForTenant(claims.OrgID) // *gen.TenantDB
+doc, err := org.GetDoc(id).One(ctx)
+err = org.Tx(ctx, func(tx *gen.TenantTx) error { ... })
+```
+
+- Queries about a tenant are methods of `TenantDB` and `TenantTx` only. `DB` and `Tx` have the
+  others, such as those that read only shared tables. `TenantDB` has these too.
+- `TenantDB` and `TenantTx` have no `ForTenant`. A function that takes one of them cannot
+  reach another tenant through it.
+- `tx.ForTenant(id)` is there for work on several tenants in one transaction.
+- The zero value, `0` or `""`, is an error when a query runs, and nothing is sent. It is what
+  remains of an ID that was never set.
+- `Queries` and `TenantQueries` are embedded in these types, for functions that should run
+  both in and outside a transaction.
+
+`lint` accepts `ForTenant` only in the directories under `tenant_from`:
+
+```json
+"tenant_from": ["auth", "jobs"]
+```
+
+- Each entry is one directory, relative to `sqlopt.json`, without those below it. Without the
+  setting, no directory may use `ForTenant`.
+- Tests, in files that end in `_test.go`, may use it everywhere, and so may the directories under
+  `allow_dirs`.
+- Every use counts, also `f := db.ForTenant` and one through an interface of your own that
+  returns a `TenantDB` or `TenantTx`.
+
+Not detected:
+
+- a wrong ID inside a directory under `tenant_from`. Keep these small, and review them;
+- a function there that takes an ID from anywhere and returns a `TenantDB`. It gives everyone
+  what the setting is meant to prevent;
+- files that do not belong to the build on this platform, for example because of a build tag. `lint`
+  names those that import the generated package, but does not fail. Set the tags in `GOFLAGS`, as
+  for [transactions](#transactions);
+- reflection.
+
+The tenant is not bound where sqlopt does not know it: a column with the tenant in a table
+under `shared` is an argument like any other, and so is the ID in a query such as `SetOrg` below, for
+row-level security.
 
 #### Row-level security
 
@@ -651,16 +716,16 @@ An option is a generated constant, and only what the database supports is genera
 
 `DB` and `Tx` have the same query methods, so `db.UpdateDoc(...)` compiles inside the
 callback of `db.Tx`, but runs outside the transaction. `lint` reads every function
-with a parameter of type `*Tx`: callbacks, however they reach `db.Tx`, and named
+with a parameter of type `*Tx` or `*TenantTx`: callbacks, however they reach `db.Tx`, and named
 functions and methods. In them it rejects
 
-- any use of a `DB`, also as a field, embedded in another type, or for a nested
+- any use of a `DB` or `TenantDB`, also as a field, embedded in another type, or for a nested
   `db.Tx`;
-- `*Queries`, queries that have not run yet, and other transactions, unless they are
+- `*Queries` and `*TenantQueries`, queries that have not run yet, and other transactions, unless they are
   made inside the function. The result of a call counts as made inside if the call
   uses a variable of the function that can hold a transaction.
 
-`tx`, and passing `&tx.Queries` to a shared function, are accepted. There is no way to
+`tx`, `tx.ForTenant(id)`, and passing `&tx.Queries` to a shared function, are accepted. There is no way to
 turn the rule off for one place. What must survive a rollback, such as an audit record,
 is best written before or after the transaction, outside the callback.
 
@@ -746,8 +811,8 @@ The theorems are about the model. `make model` ties the Go code to it:
 
 What to know about the theorems on whole queries:
 
-- P9 is about one tenant. If a query compares listed tables with two different values,
-  such as `:org` and `:other`, it shows rows of both.
+- P9 is about one tenant, and G7 rejects a query that is about two. The model does not cover
+  which value that is: see [where the tenant comes from](#where-the-tenant-comes-from).
 - P9 is about tables under `require`. For tables under `through` there are random tests on
   the databases but no proof, and row-level security is the work of PostgreSQL.
 - P9 is about SELECT. For the rows that an `ON CONFLICT` changes, there is a rule but no proof.
@@ -814,7 +879,8 @@ What to know about P11:
   accepted run on several small databases, and must have the same two properties. The
   columns have random names, such as `offset` or `values`.
 - Random INSERT, UPDATE and DELETE statements run on every database. No row of another tenant
-  may change or come back, and forgetting a permission must not write a row more.
+  may change or come back, no row may go to another tenant, and forgetting a permission must
+  not write a row more.
   `SQLOPT_SCALE=10 make sqlite` runs ten times as many of both.
 - Random permission groups run on every database: rows of other tenants never appear,
   no permission gives no row, and forgetting one never adds a row (P1 to P3).
@@ -870,6 +936,8 @@ What to know about P11:
   query has a condition with a value that is always there. That can also be a permission
   without markers, `(d.owner_id = :viewer_id OR d.visibility = 'org')`, the tenant of a table that is not
   listed under `require`, or `(:title IS NULL OR d.title = :title)`.
+- That the ID passed to `ForTenant` has been verified. sqlopt only limits
+  [where that can happen](#where-the-tenant-comes-from).
 - That a table under `shared` really belongs to no tenant.
 - That a row refers only to rows of its own tenant, if it has the tenant itself: a comment of
   tenant 2 can be stored for a document of tenant 1. No query shows it to tenant 1, but

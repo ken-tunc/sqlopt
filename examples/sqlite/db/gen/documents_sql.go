@@ -136,9 +136,9 @@ type SearchDocsQuery struct {
 }
 
 // SearchDocs starts the query at documents.sql:1.
-func (q *Queries) SearchDocs(orgID OrgID, viewerID UserID, limit int64) *SearchDocsQuery {
+func (q *TenantQueries) SearchDocs(viewerID UserID, limit int64) *SearchDocsQuery {
 	s := rt.New(q.db, querySearchDocs)
-	s.Set(1, orgID)
+	rt.SetTenant(s, 1, q.tenant)
 	s.Set(7, viewerID)
 	s.Set(8, limit)
 	h := &SearchDocsQuery{s: s}
@@ -259,9 +259,9 @@ type GetDocQuery struct {
 }
 
 // GetDoc starts the query at documents.sql:37.
-func (q *Queries) GetDoc(orgID OrgID, id DocumentID) *GetDocQuery {
+func (q *TenantQueries) GetDoc(id DocumentID) *GetDocQuery {
 	s := rt.New(q.db, queryGetDoc)
-	s.Set(0, orgID)
+	rt.SetTenant(s, 0, q.tenant)
 	s.Set(1, id)
 	h := &GetDocQuery{s: s}
 	return h
@@ -304,9 +304,9 @@ type CreateDocQuery struct {
 }
 
 // CreateDoc starts the query at documents.sql:40.
-func (q *Queries) CreateDoc(orgID OrgID, ownerID UserID, title string, visibility string, dueAt *time.Time, now time.Time) *CreateDocQuery {
+func (q *TenantQueries) CreateDoc(ownerID UserID, title string, visibility string, dueAt *time.Time, now time.Time) *CreateDocQuery {
 	s := rt.New(q.db, queryCreateDoc)
-	s.Set(0, orgID)
+	rt.SetTenant(s, 0, q.tenant)
 	s.Set(1, ownerID)
 	s.Set(2, title)
 	s.Set(3, visibility)
@@ -361,10 +361,10 @@ type UpdateDocQuery struct {
 }
 
 // UpdateDoc starts the query at documents.sql:45.
-func (q *Queries) UpdateDoc(now time.Time, orgID OrgID, id DocumentID) *UpdateDocQuery {
+func (q *TenantQueries) UpdateDoc(now time.Time, id DocumentID) *UpdateDocQuery {
 	s := rt.New(q.db, queryUpdateDoc)
+	rt.SetTenant(s, 3, q.tenant)
 	rt.SetTime(s, 2, now, "2006-01-02 15:04:05.000")
-	s.Set(3, orgID)
 	s.Set(4, id)
 	h := &UpdateDocQuery{s: s}
 	return h
@@ -424,10 +424,10 @@ type ArchiveDocsQuery struct {
 }
 
 // ArchiveDocs starts the query at documents.sql:54.
-func (q *Queries) ArchiveDocs(now time.Time, orgID OrgID) *ArchiveDocsQuery {
+func (q *TenantQueries) ArchiveDocs(now time.Time) *ArchiveDocsQuery {
 	s := rt.New(q.db, queryArchiveDocs)
+	rt.SetTenant(s, 1, q.tenant)
 	rt.SetTime(s, 0, now, "2006-01-02 15:04:05.000")
-	s.Set(1, orgID)
 	h := &ArchiveDocsQuery{s: s}
 	return h
 }
@@ -480,9 +480,9 @@ type CountByStatusQuery struct {
 }
 
 // CountByStatus starts the query at documents.sql:62.
-func (q *Queries) CountByStatus(orgID OrgID) *CountByStatusQuery {
+func (q *TenantQueries) CountByStatus() *CountByStatusQuery {
 	s := rt.New(q.db, queryCountByStatus)
-	s.Set(0, orgID)
+	rt.SetTenant(s, 0, q.tenant)
 	h := &CountByStatusQuery{s: s}
 	return h
 }

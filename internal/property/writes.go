@@ -59,6 +59,9 @@ func (g *smallGen) write() (src string, alone, computed bool) {
 		from = " FROM " + from
 	}
 	column := g.a
+	if g.chance(3) {
+		column = g.org // to another tenant
+	}
 	if or != "" { // the new key is the same for every row, or their order would matter
 		column = g.k
 	}
@@ -68,16 +71,21 @@ func (g *smallGen) write() (src string, alone, computed bool) {
 // insert returns the rest of an INSERT after the name of the table.
 func (g *smallGen) insert(target string) (rest string, computed bool) {
 	k, a, from := g.pick("0", "1", "2", "3"), g.scalar(nil, 1), ""
+	org := g.pick("CAST(:org AS int)", "CAST(:org AS int)", "CAST(:org AS int)", ":org", "2", "CAST(:org + 1 AS int)", "CAST(:many AS int)")
 	if g.chance(75) {
 		tables, where, own := g.from(nil, 1)
 		if where == "" {
 			where = " WHERE TRUE" // else SQLite reads ON CONFLICT as the ON of a join
 		}
 		k, a = g.values(own)
+		one := g.pick(own...) + "." + g.org
 		from = " FROM " + tables + where
 		switch g.r.Intn(7) {
 		case 0:
 			a = g.scalar(own, 0)
+			org = one
+		case 5:
+			org = one
 		case 1:
 			k, a = "1", g.count(own)
 			from += g.having(own, "", false)
@@ -92,7 +100,7 @@ func (g *smallGen) insert(target string) (rest string, computed bool) {
 	if g.chance(15) {
 		k, a, computed = a, k, true
 	}
-	names, values := []string{g.alone(g.org), g.alone(g.k), g.alone(g.a)}, []string{"CAST(:org AS int)", k, a}
+	names, values := []string{g.alone(g.org), g.alone(g.k), g.alone(g.a)}, []string{org, k, a}
 	g.r.Shuffle(3, func(i, j int) {
 		names[i], names[j] = names[j], names[i]
 		values[i], values[j] = values[j], values[i]

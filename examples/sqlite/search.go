@@ -9,7 +9,6 @@ import (
 
 // Viewer is the signed-in user.
 type Viewer struct {
-	Org   gen.OrgID
 	ID    gen.UserID
 	Admin bool
 }
@@ -21,9 +20,10 @@ type Filter struct {
 	Newest bool // recently added to the folder first
 }
 
-// Search returns the documents that the viewer may see.
-func Search(ctx context.Context, db *gen.DB, v Viewer, f Filter) ([]gen.Document, error) {
-	q := db.SearchDocs(v.Org, v.ID, 100)
+// Search returns the documents that the viewer may see. db is for the tenant of the
+// viewer: the code that verifies who that is calls ForTenant.
+func Search(ctx context.Context, db *gen.TenantDB, v Viewer, f Filter) ([]gen.Document, error) {
+	q := db.SearchDocs(v.ID, 100)
 	if v.Admin {
 		q.Everyone()
 	} else {

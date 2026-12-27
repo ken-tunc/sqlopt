@@ -98,6 +98,15 @@ func New(db Execer, q *Query) *State {
 // Set binds a value.
 func (s *State) Set(param int, v any) { s.args[param] = v }
 
+// SetTenant stores the tenant. The zero value is one that somebody forgot to set.
+func SetTenant[T comparable](s *State, param int, tenant T) {
+	var none T
+	if tenant == none {
+		s.fail(fmt.Errorf("%s: the tenant is not set; ForTenant needs the ID of one", s.q.Name))
+	}
+	s.Set(param, tenant)
+}
+
 // Select turns a fragment on. It panics on a zero-value handle: ignoring the
 // call would silently drop a condition.
 func (s *State) Select(frag int) {

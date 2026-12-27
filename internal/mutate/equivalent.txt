@@ -2,6 +2,7 @@
 # Format: mutant # reason. "make mutate" fails if this list is wrong.
 
 query/compile.go compile: literal 0 + 1 # the query has no token, so the line of the header is reported either way
+query/compile.go compile: literal 1 + 1 # any negative number stands for no tenant
 query/compile.go inPosition: i >= 0 => > # token 0 starts the statement, so it is not the parenthesis of position(
 query/compile.go inPosition: m > i => >= # no token matches itself
 query/rules.go checkCTEs: w.lo <= r.pos => < # a relation is never the first token of a CTE, its name is
@@ -72,3 +73,5 @@ query/connect.go syntax: c.word(i-1, "not") && c.word(i-2, "is") => right only #
 query/connect.go groups: literal 0 + 1 # what hangs together does in every list
 txuse/forgotten.go runs: v == nil || slices.Contains(seen, v) => right only # nothing is ever recorded for nil, so it does not run either
 txuse/forgotten.go runner: !ok || c.generated(p.Elem()) == "" => left only # generated functions return pointers to generated types only
+txuse/tenant.go Tenants: ok && c.choosesTenant(info.Uses[id]) => right only # nothing is recorded for nil, and that is no function
+check/check.go tenant: col != nil && (got.Go != col.Type.Go || got.Array) => right only # package cli has found every column under require

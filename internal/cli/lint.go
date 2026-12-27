@@ -37,16 +37,13 @@ func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	skip := map[string]bool{}
-	for _, a := range append([]string{cfg.Out}, cfg.AllowDirs...) {
-		p, err := filepath.Abs(filepath.Join(cfg.dir, a))
-		if err != nil {
-			return err
-		}
-		if real, err := filepath.EvalSymlinks(p); err == nil { // else it does not exist
-			p = real
-		}
-		skip[p] = true
+	skip, err := cfg.dirs(append([]string{cfg.Out}, cfg.AllowDirs...))
+	if err != nil {
+		return err
+	}
+	from, err := cfg.dirs(cfg.TenantFrom)
+	if err != nil {
+		return err
 	}
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return err
@@ -81,7 +78,23 @@ func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed: %s; if it is harmless, list it under allow_imports", im.at, im.path, why))
 		}
 	}
-	return errors.Join(append(errs, lintTx(cfg, root, skip, imports, stdout))...)
+	return errors.Join(append(errs, lintTx(cfg, root, skip, from, imports, stdout))...)
+}
+
+// dirs returns the full names of directories in the settings.
+func (c *Config) dirs(names []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, name := range names {
+		p, err := filepath.Abs(filepath.Join(c.dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil { // else it does not exist
+			p = real
+		}
+		out[p] = true
+	}
+	return out, nil
 }
 
 // within reports whether path is the package or module, or below it.

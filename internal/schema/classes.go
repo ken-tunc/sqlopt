@@ -12,9 +12,10 @@ import (
 // tenants. Tables that are in none of the maps are shared, or are views and
 // partitions, which package check looks at where they are used.
 type Classes struct {
-	Require map[string]string // table -> column that has the tenant
-	Through map[string]Link   // table -> the way to its parent
-	Guarded map[string]bool   // the database does it, with row-level security
+	Require map[string]string   // table -> column that has the tenant
+	Aliases map[string][]string // other names of these columns that the schema does not show: rowid
+	Through map[string]Link     // table -> the way to its parent
+	Guarded map[string]bool     // the database does it, with row-level security
 }
 
 // Link is a foreign key to a table that is not shared.
@@ -31,7 +32,7 @@ type Link struct {
 // FindClasses combines the settings with the schema. Every table needs an entry,
 // so that a new one cannot be forgotten.
 func FindClasses(c *Catalog, require, through map[string]string, shared []string) (*Classes, error) {
-	out := &Classes{Require: require, Through: map[string]Link{}, Guarded: map[string]bool{}}
+	out := &Classes{Require: require, Aliases: map[string][]string{}, Through: map[string]Link{}, Guarded: map[string]bool{}}
 	if slices.Contains(shared, "*") {
 		if len(require) > 0 || len(through) > 0 || len(shared) > 1 {
 			return nil, errors.New(`shared: "*" says that no table belongs to a tenant, so nothing else can be listed`)
@@ -102,6 +103,9 @@ func FindClasses(c *Catalog, require, through map[string]string, shared []string
 				fail("table %s is not listed under require, through or shared%s", t.Name, hint(&t, require, separate))
 			}
 		case "require":
+			if names := aliases(c, &t, require[t.Name]); len(names) > 0 {
+				out.Aliases[t.Name] = names
+			}
 			for _, fk := range t.ForeignKeys {
 				// A foreign key to the tenant column itself has the same value.
 				if col, to := require[t.Name], owner(fk.Table); slices.Equal(fk.Columns, []string{col}) && to != "" && to != t.Name && fk.Refs[0] != require[to] {
@@ -182,14 +186,21 @@ func findLink(c *Catalog, t *Table, column string, separate func(table string) b
 	if out.Parent == "" {
 		return Link{}, fmt.Errorf("through: %s.%s has no foreign key of its own to a table that belongs to a tenant", t.Name, column)
 	}
-	if t.Numbered == column {
-		for _, name := range []string{"rowid", "_rowid_", "oid"} {
-			if c.Column(t.Name, name) == nil {
-				out.Aliases = append(out.Aliases, name)
-			}
+	out.Aliases = aliases(c, t, column)
+	return out, nil
+}
+
+// aliases returns the names besides its own that SQLite accepts for a column.
+func aliases(c *Catalog, t *Table, column string) (names []string) {
+	if t.Numbered != column {
+		return nil
+	}
+	for _, name := range []string{"rowid", "_rowid_", "oid"} {
+		if c.Column(t.Name, name) == nil {
+			names = append(names, name)
 		}
 	}
-	return out, nil
+	return names
 }
 
 // root follows the links from the column of a table as long as they refer to the

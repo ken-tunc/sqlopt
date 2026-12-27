@@ -34,6 +34,7 @@ type Input struct {
 	Files       []File
 	TxOptions   []check.TxOption
 	Reuse       bool     // keep prepared statements
+	Tenant      string   // Go type of the tenant, if tables are listed under require
 	Guarded     []string // tables that rely on row-level security, as the database finds them
 }
 
@@ -57,7 +58,7 @@ type generator struct {
 // Generate returns the files of the package by relative path.
 func Generate(in Input) (map[string][]byte, error) {
 	g := &generator{Input: in, files: map[string][]byte{}, decls: map[string]string{}}
-	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows", "TxOption"} {
+	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows", "TxOption", "TenantQueries", "TenantDB", "TenantTx"} {
 		g.decls[n] = "sqlopt itself"
 	}
 	g.names = map[string]string{"context": "context", "time": "time", "sql": "database/sql", "rt": in.Import + "/internal/rt", "pgrange": in.Import + "/" + RangePackage}
@@ -369,6 +370,9 @@ func (g *generator) handle(defs []string) error {
 		check = fmt.Sprintf("errors.Join(%s, rt.CheckRowSecurity(ctx, db.pool, %#v))", check, g.Guarded)
 	}
 	p.f(handleSource, open, g.Driver, also, check)
+	if g.Tenant != "" {
+		p.f(tenantSource, g.Tenant)
+	}
 	p.f("// Every TxOption there is.\nconst (\n")
 	for i, o := range g.TxOptions {
 		if i > 0 {
@@ -440,6 +444,43 @@ func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) e
 // TxOption is a setting for one transaction, passed to DB.Tx. It is one of the
 // constants below; anything else is an error before the transaction starts.
 type TxOption string
+
+`
+
+const tenantSource = `// TenantQueries holds the queries about the rows of one tenant, and those that
+// need no tenant.
+type TenantQueries struct {
+	Queries
+	tenant %[1]s
+}
+
+// TenantDB is the database for one tenant. There is no way from it to another one.
+type TenantDB struct {
+	TenantQueries
+	pool *sql.DB
+}
+
+// TenantTx is a transaction for one tenant.
+type TenantTx struct{ TenantQueries }
+
+// ForTenant returns the queries for one tenant. Pass an ID that has been verified,
+// such as that of a signed token, and never one that the user has sent. Only the
+// packages listed under tenant_from in sqlopt.json may call it. The zero value is an
+// error when a query runs.
+func (db *DB) ForTenant(tenant %[1]s) *TenantDB {
+	return &TenantDB{TenantQueries{db.Queries, tenant}, db.pool}
+}
+
+// ForTenant is like DB.ForTenant, in this transaction.
+func (tx *Tx) ForTenant(tenant %[1]s) *TenantTx {
+	return &TenantTx{TenantQueries{tx.Queries, tenant}}
+}
+
+// Tx is like DB.Tx, for this tenant.
+func (db *TenantDB) Tx(ctx context.Context, fn func(*TenantTx) error, options ...TxOption) error {
+	all := &DB{db.Queries, db.pool}
+	return all.Tx(ctx, func(tx *Tx) error { return fn(tx.ForTenant(db.tenant)) }, options...)
+}
 
 `
 

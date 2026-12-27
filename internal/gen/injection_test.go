@@ -104,6 +104,7 @@ func statement(s ast.Stmt, values map[string]bool, report func(ast.Node, string,
 				value = 1
 			case setters[name] && types.ExprString(c.Args[0]) == "s" && number(c.Args[1]):
 				value = 2
+			case name == "rt.SetTenant" && types.ExprString(c.Args[0]) == "s" && number(c.Args[1]) && types.ExprString(c.Args[2]) == "q.tenant":
 			case name == "s.Select" && number(c.Args[0]), name == "q.s.Everything":
 			default:
 				report(s, "unexpected call of %s", name)
@@ -185,6 +186,8 @@ func TestValuesPassedWrongly(t *testing.T) {
 	const head = "package gen\nvar queryQ = &rt.Query{Body: []rt.Node{{Kind: rt.Text, Text: \"SELECT 1\"}}}\n"
 	for _, c := range []struct{ body, want string }{
 		{"s := rt.New(q.db, queryQ); s.Set(0, v); rt.SetTime(s, 1, v, \"x\"); s.Set(2, rt.Array(v)); s.Select(1)", ""},
+		{"s := rt.New(q.db, queryQ); rt.SetTenant(s, 0, q.tenant)", ""},
+		{"s := rt.New(q.db, queryQ); rt.SetTenant(s, 0, v)", "unexpected call"},
 		{"s := rt.New(q.db, queryQ); s.Set(0, v+\"'\")", "is no value"},
 		{"s := rt.New(q.db, queryQ); s.Set(0, w)", "is no value"},
 		{"s := rt.New(q.db, queryQ); s.Text(v)", "unexpected call"},

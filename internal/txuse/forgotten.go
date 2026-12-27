@@ -113,7 +113,7 @@ func (c *forgotten) runner(results *types.Tuple) string {
 		return ""
 	}
 	p, ok := results.At(0).Type().(*types.Pointer)
-	if !ok || c.generated(p.Elem()) == "" {
+	if !ok || c.generated(p.Elem()) == "" || c.generated(p.Elem()) == "TenantDB" { // it has Tx, but is no query
 		return ""
 	}
 	for m := range p.Elem().(*types.Named).Methods() {

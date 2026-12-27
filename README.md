@@ -26,7 +26,9 @@ ORDER BY
 The branches are ordinary Go:
 
 ```go
-q := db.SearchDocs(orgID)
+org := db.ForTenant(claims.OrgID) // once, where the user is verified
+
+q := org.SearchDocs()
 q.OrderBy(q.Sort.Title.Asc())
 if folderID != nil {
 	in := q.InFolder(*folderID)
@@ -38,8 +40,13 @@ if folderID != nil {
 docs, err := q.All(ctx)
 ```
 
-`orgID` is an `OrgID` and `folderID` a `FolderID`: types that sqlopt generates, so
-that swapped arguments do not compile.
+`folderID` is a `FolderID`, a type that sqlopt generates, so that swapped arguments do not
+compile.
+
+`:org_id` is the tenant, because `sqlopt.json` says so. It is no argument of `SearchDocs`: a query
+about a tenant exists only after `ForTenant`, and only the packages that you list may call that.
+All other code gets `org`, a `*gen.TenantDB`, and cannot reach another tenant with it.
+[SPEC.md](SPEC.md#where-the-tenant-comes-from) has the details.
 
 If all filters of a query are optional and none is chosen, the query is an error, because
 a forgotten filter would show every row. `Everything` says that every row is meant.
@@ -78,20 +85,22 @@ complete projects.
   "require": {"documents": "org_id"},
   "through": {"attachments": "document_id"},
   "shared": ["users"],
+  "tenant_from": ["auth"],
   "types": {"documents.org_id": "OrgID"}
 }
 ```
 
 | Setting | Meaning |
 |---|---|
-| `require` | table and its tenant column: every query that uses the table must compare the column with a value |
+| `require` | table and its tenant column: every query that uses the table must compare the column with the tenant, and can write nothing else into it |
 | `through` | table without a tenant column, and its foreign key: every use must be joined with the parent |
 | `shared` | tables that belong to no tenant; `["*"]` if the application has no tenants |
+| `tenant_from` | directories whose code may call `ForTenant`; tests always may |
 | `types` | Go types for keys that have no foreign key |
 | `json` | Go types for JSON columns, such as `"documents.meta": "example.com/app/docmeta.Meta"` |
 | `driver` | PostgreSQL: another `database/sql` driver around pgx, see below |
 | `sampled` | queries with too many combinations to check them all |
-| `allow_dirs`, `allow_imports` | exceptions from `lint`, which looks for code that bypasses sqlopt or its own transaction, queries that never run and ignored errors |
+| `allow_dirs`, `allow_imports` | exceptions from `lint`, which looks for code that bypasses sqlopt or its own transaction, or chooses a tenant where it may not, queries that never run and ignored errors |
 
 ```sh
 export SQLOPT_DSN=postgres://user:password@localhost/postgres
