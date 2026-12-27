@@ -63,13 +63,13 @@ func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; write the query in %s", im.at, im.path, cfg.Queries))
 		case im.path == cfg.Import || im.path == cfg.Import+"/"+gen.RangePackage || within(im.path, module) && inModule(root, strings.TrimPrefix(im.path, module)):
 		case slices.ContainsFunc(cfg.AllowImports, func(a string) bool { return within(im.path, a) }):
-		case within(im.path, driverModule):
+		case within(im.path, driverModule) || within(im.path, cfg.Driver.Import):
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; it is the database driver", im.at, im.path))
 		default:
 			outside = append(outside, im.path)
 		}
 	}
-	reach, err := reachSQL(root, outside)
+	reach, err := reachSQL(root, cfg.Driver.Import, outside)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -166,48 +166,66 @@ func findImports(root string, skip map[string]bool) ([]goImport, error) {
 }
 
 // reachSQL tells for every package that uses database/sql, itself or through
-// others, why it is not allowed. What cannot be found out is not allowed.
-func reachSQL(root string, pkgs []string) (map[string]string, error) {
+// others, why it is not allowed. So are the parts of the driver from which Go code
+// could get a connection. What cannot be found out is not allowed.
+func reachSQL(root, driver string, pkgs []string) (map[string]string, error) {
 	if len(pkgs) == 0 {
 		return nil, nil
 	}
-	cmd := exec.Command("go", append([]string{"list", "-e", "-deps", "-json=ImportPath,Imports,Incomplete", "--"}, pkgs...)...)
+	cmd := exec.Command("go", append([]string{"list", "-e", "-deps", "-json=ImportPath,Imports,Incomplete", "--", driver}, pkgs...)...)
 	cmd.Dir = root
 	out, err := output(cmd)
 	if err != nil {
 		return nil, err
 	}
-	// -deps lists a package after everything it imports.
-	why := map[string]string{}
-	for _, p := range pkgs {
-		why[p] = "go list does not find it"
+	type listed struct {
+		ImportPath string
+		Imports    []string
+		Incomplete bool
 	}
+	var list []listed // a package comes after everything it imports
 	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
-		var p struct {
-			ImportPath string
-			Imports    []string
-			Incomplete bool
-		}
+		var p listed
 		if err := dec.Decode(&p); err == io.EOF {
 			break
 		} else if err != nil {
 			return nil, err
 		}
-		why[p.ImportPath] = ""
-		switch {
-		case p.ImportPath == "database/sql":
-			why[p.ImportPath] = "it runs SQL"
-		case p.Incomplete:
-			why[p.ImportPath] = "go list cannot load it"
-		}
+		list = append(list, p)
+	}
+	parts := map[string]bool{driver: true} // the driver and everything it imports
+	for _, p := range slices.Backward(list) {
 		for _, im := range p.Imports {
-			if why[p.ImportPath] == "" && why[im] != "" {
-				why[p.ImportPath] = "it uses database/sql"
-				if im != "database/sql" {
-					why[p.ImportPath] += " through " + im
+			parts[im] = parts[im] || parts[p.ImportPath]
+		}
+	}
+	why := map[string]string{}
+	for _, p := range pkgs {
+		why[p] = "go list does not find it"
+	}
+	uses := map[string]string{"database/sql": "database/sql"} // what a package must not use
+	conns := map[string]bool{"database/sql/driver": true}     // packages that can know driver.Conn
+	for _, p := range list {
+		reason := ""
+		for _, im := range p.Imports {
+			conns[p.ImportPath] = conns[p.ImportPath] || conns[im]
+			if reason == "" && uses[im] != "" {
+				uses[p.ImportPath] = uses[im]
+				reason = "it uses " + uses[im]
+				if im != uses[im] {
+					reason += " through " + im
 				}
 			}
 		}
+		switch {
+		case p.ImportPath == "database/sql":
+			reason = "it runs SQL"
+		case p.Incomplete:
+			reason = "go list cannot load it"
+		case parts[p.ImportPath] && conns[p.ImportPath] && p.ImportPath != "database/sql/driver":
+			reason, uses[p.ImportPath] = "it is a part of the database driver", "the database driver"
+		}
+		why[p.ImportPath] = reason
 	}
 	return why, nil
 }

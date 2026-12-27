@@ -107,7 +107,7 @@ func TestRangeLists(t *testing.T) {
 	}
 	id := gen.RangeListID(0)
 	for i, zone := range []string{"UTC", "Asia/Kathmandu", "Europe/Amsterdam"} {
-		db := openWith(t, dsn, zone, "ISO, DMY")
+		db := openWith(t, dsn, zone, "ISO,DMY")
 		r := rand.New(rand.NewSource(int64(i)))
 		for range n {
 			id++
@@ -175,7 +175,7 @@ func TestRangeLists(t *testing.T) {
 
 // TestRangeListConditions uses them in conditions, with nil and with nothing in them.
 func TestRangeListConditions(t *testing.T) {
-	db := openWith(t, testdb.New(t, "schema.sql"), "UTC", "ISO, MDY")
+	db := openWith(t, testdb.New(t, "schema.sql"), "UTC", "ISO,MDY")
 	type numbers = []pgrange.Range[int32]
 	day := pgrange.From(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	days, whole, exact := []pgrange.Range[time.Time]{day}, []pgrange.Range[int64]{}, []pgrange.Range[string]{}

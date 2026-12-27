@@ -41,6 +41,7 @@ need-dsn:
 generate: need-dsn generate-sqlite
 	$(PG) gen internal/roundtrip/sqlopt.json
 	$(PG) gen internal/rowsecurity/sqlopt.json
+	$(PG) gen internal/awssql/sqlopt.json
 	$(PG) gen ../examples/postgres/sqlopt.json
 
 # With SQLOPT_SCALE=10, "make postgres" and "make sqlite" run ten times as many
@@ -51,6 +52,12 @@ postgres: need-dsn
 	$(PG) check internal/rowsecurity/sqlopt.json
 	$(PG) check ../examples/postgres/sqlopt.json
 	cd examples/postgres && go vet ./... && go test ./...
+
+# Run the generated code on the AWS wrapper around pgx. It is a module of its own,
+# and -count=1 because go does not see that it runs the tests of other packages.
+awssql: need-dsn
+	$(PG) check internal/awssql/sqlopt.json
+	cd postgres/internal/awssql && go vet ./... && go test -count=1 ./...
 
 mutate-postgres: need-dsn
 	cd postgres && go run github.com/ken-tunc/sqlopt/internal/mutate .
@@ -91,4 +98,4 @@ cover-sqlite:
 	mkdir -p $(COVER)
 	cd sqlite && $(PROFILE)/sqlite.out ./...
 
-.PHONY: cover cover-core cover-postgres cover-sqlite test prove model mutate fuzz need-dsn generate postgres mutate-postgres sqlite generate-sqlite mutate-sqlite
+.PHONY: cover cover-core cover-postgres cover-sqlite test prove model mutate fuzz need-dsn generate postgres awssql mutate-postgres sqlite generate-sqlite mutate-sqlite
