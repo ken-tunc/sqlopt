@@ -147,6 +147,9 @@ func TestRejected(t *testing.T) {
 		{"view after a listed table", "many", "SELECT r.id FROM recent r, docs d WHERE d.org = :org", fake{params: []schema.Type{number}, columns: id, tables: []string{"docs", "recent"}}, "recent shows rows of docs"},
 		{"count below markers", "many", "SELECT u.id FROM users u JOIN (SELECT count(*) AS n FROM people p WHERE (\n@opt A\np.id = 1\n@opt B\nOR p.id = 2)) c ON c.n = 0", fake{columns: id}, "q.sql:3: Q: count(...) is computed from rows"},
 		{"column of a type with the name of a function", "many", "SELECT u.id FROM users u JOIN (SELECT p.count AS n FROM people p WHERE (\n@opt A\np.id = 1\n@opt B\nOR p.id = 2)) c ON c.n = 0", fake{columns: id}, "count(...) is computed from rows"},
+		{"name of a table outside", "many", one + "\nAND id IN (SELECT note FROM users)", fake{params: orgs, columns: id}, "q.sql:4: Q: note can be a column of docs"},
+		{"table of the catalog of the database", "many", one + "\nAND id IN (SELECT note FROM pg_class)", fake{params: orgs, columns: id}, "q.sql:4: Q: note can be a column of docs"},
+		{"table that nothing connects", "many", one + "\nAND EXISTS (SELECT 1 FROM users u)", fake{params: orgs, columns: id}, "q.sql:4: Q: nothing connects"},
 		{"combination", "many", one + "\n@opt A\nAND id = 1\n@opt B\nAND id = 2", fake{params: orgs, columns: id, describe: func(sql string) (*Desc, error) {
 			if strings.Contains(sql, "id = 2") && !strings.Contains(sql, "id = 1") {
 				return nil, bad
@@ -206,6 +209,16 @@ WHERE d.org = :org AND d.owner = :a AND d.id = :b AND d.owner = ANY(:c) AND d.id
 	}
 }
 
+func TestUnconnected(t *testing.T) {
+	qs, err := query.Parse("q.sql", "-- name: Q :many\nSELECT u.id FROM users u, people p", query.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Query(context.Background(), &fake{columns: id}, "q.sql", qs[0], Options{Unconnected: true}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestListedView(t *testing.T) {
 	f := &fake{params: []schema.Type{number}, columns: id, tables: []string{"mine"}}
 	if _, err := run(t, f, "many", "SELECT id FROM mine WHERE org = :org"); err != nil {
@@ -253,7 +266,7 @@ func TestEveryCombination(t *testing.T) {
 	f := &fake{params: []schema.Type{number}, columns: id}
 	r, err := run(t, f, "many", `SELECT id FROM docs
 @opt J
-JOIN users u ON TRUE
+JOIN users u ON u.id = docs.owner
 WHERE docs.org = :org
 @opt A
 AND u.a
@@ -269,9 +282,9 @@ z DESC, id`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const j, w = " JOIN users u ON TRUE", " WHERE docs.org = $1"
+	const j, w = " JOIN users u ON u.id = docs.owner", " WHERE docs.org = $1"
 	want := []string{
-		"SELECT id FROM docs JOIN users u ON TRUE WHERE docs.org = $1 AND u.a AND 1 ORDER BY x, u.y, z DESC, id",
+		"SELECT id FROM docs JOIN users u ON u.id = docs.owner WHERE docs.org = $1 AND u.a AND 1 ORDER BY x, u.y, z DESC, id",
 	}
 	for _, s := range []struct{ frags, order string }{{w, "x ASC, z DESC, "}, {j + w, "x ASC, u.y ASC, z DESC, "}, {j + w + " AND u.a", "x ASC, u.y ASC, z DESC, "},
 		{w + " AND 1", "x ASC, z DESC, "}, {j + w + " AND 1", "x ASC, u.y ASC, z DESC, "}, {j + w + " AND u.a AND 1", "x ASC, u.y ASC, z DESC, "}} {

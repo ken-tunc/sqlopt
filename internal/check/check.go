@@ -75,6 +75,9 @@ type Options struct {
 	Docs        schema.Docs
 	// Sampled queries may have too many combinations to check them all.
 	Sampled []string
+	// Unconnected accepts tables that nothing connects. It is for the random tests of
+	// other rules, whose queries are rarely connected.
+	Unconnected bool
 }
 
 // Result is a checked query with its types.
@@ -106,6 +109,16 @@ func (c *checker) fail(line int, f string, a ...any) error {
 }
 
 func (c *checker) has(table, column string) bool { return c.s.Catalog().Column(table, column) != nil }
+
+// columns returns the names of the columns of a table, or nil if it does not exist.
+func (c *checker) columns(table string) (names []string) {
+	if t := c.s.Catalog().Table(table); t != nil {
+		for _, col := range t.Columns {
+			names = append(names, col.Name)
+		}
+	}
+	return names
+}
 
 func (c *checker) timeFormat(table, column string) string {
 	return c.s.Catalog().Column(table, column).Type.Time
@@ -142,6 +155,11 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 	}
 	if err := q.Aggregates(s.Catalog().Aggregates, c.has); err != nil {
 		return nil, err
+	}
+	if !o.Unconnected {
+		if err := q.Connected(c.columns); err != nil {
+			return nil, err
+		}
 	}
 	r := &Result{Query: q, Columns: desc.Columns}
 	if err := c.shapes(ctx, plain, r); err != nil {
