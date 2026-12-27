@@ -564,13 +564,40 @@ ALTER TABLE documents ADD CONSTRAINT updated_at_format CHECK (updated_at IS strf
 
 `ADD CONSTRAINT` needs a recent SQLite; the one that the driver brings has it.
 
+## Other drivers
+
+`driver` in `sqlopt.json` changes two things in the generated code: the driver name for
+`sql.Open`, and the import that registers it. It is for `database/sql` drivers that wrap pgx
+and take and return the same values. sqlopt does not check that they do; other drivers, such
+as `lib/pq`, are not tested. `gen` and `check` themselves always use pgx. SQLite has no
+such setting, because keeping statements depends on how the driver works.
+
+The [AWS Advanced Go Wrapper](https://github.com/aws/aws-advanced-go-wrapper) is tested on
+PostgreSQL, not on Aurora; a plugin of the test plays the failover.
+
+- When it changes to another server, the call that notices it returns an error. In a
+  transaction, later queries do not run and nothing is committed: `db.Tx` returns that error.
+  With the wrapper alone, later statements of the transaction would run on the new
+  connection, each committed at once.
+- If the commit itself fails in this way, it is unknown whether the rows were stored.
+  sqlopt repeats nothing by itself, in or outside a transaction.
+- To recognise these errors, list
+  `github.com/aws/aws-advanced-go-wrapper/awssql/v2/error_util` under `allow_imports`.
+- With its default plugins, it takes a refused write in a `gen.ReadOnly` transaction for a
+  sign of a failover. The write still fails, but the error can have no SQLSTATE. On a
+  server that is no cluster, the connection then stays unusable; add `plugins=none` to the DSN
+  there, for example in development.
+- Version 1.2.2 does not quote the values of the DSN. A setting with a space, such as
+  `datestyle=ISO, MDY`, does not work; `ISO,MDY` does.
+
 ## Imports
 
 `lint`, which `check` includes, reads the imports of the whole module, tests and
 files with build tags included. Outside the generated package it rejects:
 
 - `database/sql`, `database/sql/driver`, `unsafe`, `plugin` and `C`;
-- the database driver;
+- the database driver, the one under `driver` too, and the packages it is made of, if they
+  can hand out a connection;
 - any package of another module that uses `database/sql`, directly or through
   others, and any package that cannot be examined.
 
@@ -778,7 +805,8 @@ What to know about P10:
   pointer is never NULL. So do the random queries that are compared with the model of P10, with
   joins in any order and nesting.
 - Random values of every supported type go through the real driver and back.
-  Preparing a statement does not prove that the driver can encode its values.
+  Preparing a statement does not prove that the driver can encode its values. The same tests
+  run with the AWS wrapper as the driver.
 - Random documents are stored in JSON columns in every way that sqlopt recognises, and must
   come back the same. With one unknown field added at a random place, reading them must
   fail and name the field.

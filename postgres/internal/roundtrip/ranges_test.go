@@ -225,8 +225,8 @@ func TestRanges(t *testing.T) {
 	}
 	id := gen.RangeID(0)
 	for i, s := range []struct{ zone, style string }{
-		{"UTC", "ISO, MDY"}, {"Asia/Tokyo", "ISO, DMY"}, {"Europe/Amsterdam", "ISO, YMD"}, {"America/St_Johns", "ISO, MDY"}, {"Asia/Kathmandu", "ISO, DMY"},
-		{"Asia/Tokyo", "German"}, {"UTC", "SQL, DMY"}, {"UTC", "SQL, MDY"}, {"America/New_York", "Postgres, MDY"}, {"UTC", "Postgres, DMY"},
+		{"UTC", "ISO,MDY"}, {"Asia/Tokyo", "ISO,DMY"}, {"Europe/Amsterdam", "ISO,YMD"}, {"America/St_Johns", "ISO,MDY"}, {"Asia/Kathmandu", "ISO,DMY"},
+		{"Asia/Tokyo", "German"}, {"UTC", "SQL,DMY"}, {"UTC", "SQL,MDY"}, {"America/New_York", "Postgres,MDY"}, {"UTC", "Postgres,DMY"},
 	} {
 		t.Run(s.zone+" "+s.style, func(t *testing.T) {
 			db := openWith(t, dsn, s.zone, s.style)
@@ -306,7 +306,7 @@ func TestRanges(t *testing.T) {
 // TestBounds compares a bound with the same moment as a value of its own: both
 // must lose the same digits.
 func TestBounds(t *testing.T) {
-	db := openWith(t, testdb.New(t, "schema.sql"), "Asia/Tokyo", "ISO, MDY")
+	db := openWith(t, testdb.New(t, "schema.sql"), "Asia/Tokyo", "ISO,MDY")
 	r := rand.New(rand.NewSource(7))
 	for range 300 {
 		at, _ := moments(r)
@@ -319,7 +319,7 @@ func TestBounds(t *testing.T) {
 
 // TestRangeConditions finds rows by a point in time, and by a range.
 func TestRangeConditions(t *testing.T) {
-	db := openWith(t, testdb.New(t, "schema.sql"), "UTC", "ISO, MDY")
+	db := openWith(t, testdb.New(t, "schema.sql"), "UTC", "ISO,MDY")
 	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
 	for i, period := range []pgrange.Range[time.Time]{pgrange.Of(day(1), day(10)), pgrange.From(day(5)), pgrange.Until(day(5)), pgrange.Empty[time.Time]()} {
 		stay := pgrange.Of(day(i+1), day(i+3))
@@ -369,7 +369,7 @@ func TestRangeConditions(t *testing.T) {
 
 // TestUnusualRanges reads ranges that only SQL can make.
 func TestUnusualRanges(t *testing.T) {
-	db := openWith(t, testdb.New(t, "schema.sql"), "Asia/Tokyo", "ISO, MDY")
+	db := openWith(t, testdb.New(t, "schema.sql"), "Asia/Tokyo", "ISO,MDY")
 	read := func(tstz, ts, date, num string) string {
 		r, err := db.ReadRange(tstz, ts, date, num).One(ctx)
 		if err != nil {
