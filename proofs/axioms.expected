@@ -16,3 +16,7 @@
 'Nulls.Query.never_null' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Nulls.From.filled' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Nulls.flagged_for_a_reason' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Injection.same_text' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Injection.known_texts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Injection.only_placeholders' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Injection.not_injectable' depends on axioms: [propext, Classical.choice, Quot.sound]

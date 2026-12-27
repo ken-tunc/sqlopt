@@ -1442,3 +1442,140 @@ func (q *FreeTimeQuery) One(ctx context.Context) (FreeTimeRow, error) {
 		return []any{rt.ScanMultirange(&r.AllRanges, "timestamptz"), rt.ScanMultirange(&r.None, "timestamptz")}
 	})
 }
+
+var queryReceived = &rt.Query{
+	Name:        "Received",
+	Placeholder: "$",
+	Params:      []string{"text", "list", "other", "like", "mood", "always", "sorted", "limit"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "Like"},
+		{Name: "Mood"},
+		{Name: "Always"},
+		{Name: "Text", Sort: true},
+		{Name: "ID", Sort: true},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT current_query() AS sql, "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ":: text AS text, "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ":: text[] AS list\nFROM required r\n"},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "r.a_text <> "},
+				{Kind: rt.Param, Param: 2},
+			}},
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "r.a_text NOT LIKE "},
+				{Kind: rt.Param, Param: 3},
+			}},
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "("},
+				{Kind: rt.List, Sep: " OR ", Empty: "FALSE", Nodes: []rt.Node{
+					{Kind: rt.Item, Frag: 2, Nodes: []rt.Node{
+						{Kind: rt.Text, Text: "r.a_mood <> "},
+						{Kind: rt.Param, Param: 4},
+					}},
+					{Kind: rt.Item, Frag: 3, Nodes: []rt.Node{
+						{Kind: rt.Text, Text: "r.a_text <> "},
+						{Kind: rt.Param, Param: 5},
+					}},
+				}},
+				{Kind: rt.Text, Text: "\n)"},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\n"},
+		{Kind: rt.List, Prefix: "ORDER BY ", Sep: ", ", Nodes: []rt.Node{
+			{Kind: rt.Sort, Frag: 4, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "coalesce(r.a_text, "},
+				{Kind: rt.Param, Param: 6},
+				{Kind: rt.Text, Text: ")"},
+			}},
+			{Kind: rt.Sort, Frag: 5, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "r.id"},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\nLIMIT "},
+		{Kind: rt.Param, Param: 7},
+	},
+}
+
+// ReceivedRow is a result row of Received.
+type ReceivedRow struct {
+	SQL  *string
+	Text *string
+	List []string
+}
+
+// ReceivedOrder is a sort key with its direction.
+type ReceivedOrder struct{ o rt.Order }
+
+// ReceivedSortKey is a key that Received can be sorted by.
+type ReceivedSortKey struct {
+	s    *rt.State
+	frag int
+}
+
+// Asc sorts in ascending order.
+func (k ReceivedSortKey) Asc() ReceivedOrder { return ReceivedOrder{rt.NewOrder(k.s, k.frag, false)} }
+
+// Desc sorts in descending order.
+func (k ReceivedSortKey) Desc() ReceivedOrder { return ReceivedOrder{rt.NewOrder(k.s, k.frag, true)} }
+
+// ReceivedQuery is a Received query that has not run yet.
+type ReceivedQuery struct {
+	s *rt.State
+	// Sort has the keys that OrderBy accepts.
+	Sort struct {
+		Text ReceivedSortKey
+		ID   ReceivedSortKey
+	}
+}
+
+// Received starts the query at all.sql:161.
+func (q *Queries) Received(text string, list []string, other string, sorted string, limit int64) *ReceivedQuery {
+	s := rt.New(q.db, queryReceived)
+	s.Set(0, text)
+	s.Set(1, rt.Array(list))
+	s.Set(2, other)
+	s.Set(6, sorted)
+	s.Set(7, limit)
+	h := &ReceivedQuery{s: s}
+	h.Sort.Text = ReceivedSortKey{s, 4}
+	h.Sort.ID = ReceivedSortKey{s, 5}
+	return h
+}
+
+// Like selects the fragment at all.sql:166.
+func (q *ReceivedQuery) Like(like string) {
+	s := q.s
+	s.Select(1)
+	s.Set(3, like)
+}
+
+// Mood selects the fragment at all.sql:169.
+func (q *ReceivedQuery) Mood(mood Mood) {
+	s := q.s
+	s.Select(2)
+	s.Set(4, mood)
+}
+
+// Always selects the fragment at all.sql:171.
+func (q *ReceivedQuery) Always(always string) {
+	s := q.s
+	s.Select(3)
+	s.Set(5, always)
+}
+
+// OrderBy adds sort keys. The first one is the most significant.
+func (q *ReceivedQuery) OrderBy(orders ...ReceivedOrder) {
+	for _, o := range orders {
+		q.s.OrderBy(o.o)
+	}
+}
+
+// All runs the query and returns every row.
+func (q *ReceivedQuery) All(ctx context.Context) ([]ReceivedRow, error) {
+	return rt.All(ctx, q.s, func(r *ReceivedRow) []any { return []any{&r.SQL, &r.Text, rt.ScanArray(&r.List)} })
+}

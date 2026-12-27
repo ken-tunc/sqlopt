@@ -709,8 +709,9 @@ the rule off for one place.
 ## Properties
 
 `Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean), about one condition,
-`Whole.x` is one in [proofs/Query.lean](proofs/Query.lean), about a whole query, and
-`Nulls.x` is one in [proofs/Nulls.lean](proofs/Nulls.lean), about outer joins. The
+`Whole.x` is one in [proofs/Query.lean](proofs/Query.lean), about a whole query,
+`Nulls.x` is one in [proofs/Nulls.lean](proofs/Nulls.lean), about outer joins, and
+`Injection.x` is one in [proofs/Injection.lean](proofs/Injection.lean), about the text that is sent. The
 model covers SQL's three-valued logic, so conditions may be NULL. That of whole queries
 has every kind of join, subqueries anywhere, common table expressions, `UNION`,
 `INTERSECT` and `EXCEPT`, and any function of the rows for aggregates and the like.
@@ -728,6 +729,9 @@ has every kind of join, subqueries anywhere, common table expressions, `UNION`,
 | P8. Code outside the generated package cannot run hand-written SQL | Go types, `internal`, import check |
 | P9. The rows of other tenants in the listed tables have no influence on the result (needs G7) | `Whole.Query.same_result`, `Whole.Query.isolated` |
 | P10. No outer join makes a result column NULL that is not a pointer in Go, whatever is selected | `Nulls.Query.never_null`; `Nulls.From.filled` for a whole relation |
+| P11. No SQL injection: no value that Go code passes to a query has influence on the SQL text | `Injection.same_text`, `Injection.not_injectable` |
+| Whoever chooses the values, the fragments and the sort keys can only get one of a finite set of texts, known when the code is generated | `Injection.known_texts` |
+| The text consists of strings from the generated code and of placeholders, and the value sent for each placeholder is the one that the query file names there | `Injection.only_placeholders` |
 
 The theorems are about the model. `make model` ties the Go code to it:
 
@@ -735,6 +739,8 @@ The theorems are about the model. `make model` ties the Go code to it:
   the order of the values.
 - Both judge the same random queries. They must agree on G7. What Go accepts under G3
   to G5 must satisfy the condition of `Whole.Query.forget`; Go may reject more.
+- Both make the statement for the same random calls of random templates, and must agree on every
+  character of the text, on the values, and on whether it is an error.
 - Both say which tables outer joins can turn into NULL, for the same random queries, and must
   agree. Only where a comma stands next to other joins, Go may name more tables.
 
@@ -769,6 +775,23 @@ What to know about P10:
   UNION, ROLLUP and the like, and in SQLite a column next to an aggregate without GROUP BY,
   or out of a subquery that stands for one value. Nor does the proof cover `old` and `new` in
   RETURNING, or recursion.
+
+What to know about P11:
+
+- The model has the calls that generated methods make: setting values, selecting fragments, adding
+  sort keys and `Everything`, in any order and number. A test reads all generated code of this
+  repository and rejects any other use of a value.
+- A value can still make the difference between a statement and an error, for example a range that
+  ends before it starts. Nothing is sent then.
+- It is about code that uses the generated package. That there is no other way to run SQL is P8,
+  which needs `lint` in CI.
+- It is about the text. The proof takes for granted that the driver sends values apart from it, as
+  pgx and the driver for SQLite do. **pgx does not with `default_query_exec_mode=simple_protocol` in
+  the DSN**: it then writes the values into the text itself, and safety depends on its quoting.
+  sqlopt does not notice this setting. `exec`, which prepares nothing either, keeps them apart.
+- It ends where the database runs a value as SQL. `query_to_xml(:sql, ...)` and `ts_stat(:sql)` of
+  PostgreSQL do that, and so does a function of your own with `EXECUTE 'SELECT ' || arg`. sqlopt
+  accepts these in a query file. Never pass them a value.
 
 ## How the rules are tested
 
@@ -807,6 +830,9 @@ What to know about P10:
 - Random values of every supported type go through the real driver and back.
   Preparing a statement does not prove that the driver can encode its values. The same tests
   run with the AWS wrapper as the driver.
+- Random calls with text such as `' OR TRUE --` run against a driver that records what it
+  receives, and on PostgreSQL, which returns the text it has received (`current_query()`). The
+  text must be the same for all values, and the values must come back unchanged.
 - Random documents are stored in JSON columns in every way that sqlopt recognises, and must
   come back the same. With one unknown field added at a random place, reading them must
   fail and name the field.
@@ -849,6 +875,8 @@ What to know about P10:
   tenant 2 can be stored for a document of tenant 1. No query shows it to tenant 1, but
   only a foreign key over both columns, `(org_id, document_id)`, prevents it.
 - That policies of row-level security say what you meant.
+- That a database function does not run a value as SQL, and that the driver sends values apart from the
+  text if its settings say otherwise. See P11.
 - Conditions and aggregates hidden in database functions and triggers, or missing in a view that is listed
   under `require`.
 - That a value in the result is the same without a permission. `SELECT (SELECT count(*)
