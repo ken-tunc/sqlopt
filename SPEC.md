@@ -681,8 +681,9 @@ the rule off for one place.
 
 ## Properties
 
-`Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean), about one condition, and
-`Whole.x` is one in [proofs/Query.lean](proofs/Query.lean), about a whole query. The
+`Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean), about one condition,
+`Whole.x` is one in [proofs/Query.lean](proofs/Query.lean), about a whole query, and
+`Nulls.x` is one in [proofs/Nulls.lean](proofs/Nulls.lean), about outer joins. The
 model covers SQL's three-valued logic, so conditions may be NULL. That of whole queries
 has every kind of join, subqueries anywhere, common table expressions, `UNION`,
 `INTERSECT` and `EXCEPT`, and any function of the rows for aggregates and the like.
@@ -699,6 +700,7 @@ has every kind of join, subqueries anywhere, common table expressions, `UNION`,
 | P7. Chosen sort keys keep their order; with a unique key at the end, the order is total | `Spec.picks_in_order`, `Spec.order_total` |
 | P8. Code outside the generated package cannot run hand-written SQL | Go types, `internal`, import check |
 | P9. The rows of other tenants in the listed tables have no influence on the result (needs G7) | `Whole.Query.same_result`, `Whole.Query.isolated` |
+| P10. No outer join makes a result column NULL that is not a pointer in Go, whatever is selected | `Nulls.Query.never_null`; `Nulls.From.filled` for a whole relation |
 
 The theorems are about the model. `make model` ties the Go code to it:
 
@@ -706,6 +708,8 @@ The theorems are about the model. `make model` ties the Go code to it:
   the order of the values.
 - Both judge the same random queries. They must agree on G7. What Go accepts under G3
   to G5 must satisfy the condition of `Whole.Query.forget`; Go may reject more.
+- Both say which tables outer joins can turn into NULL, for the same random queries, and must
+  agree. Only where a comma stands next to other joins, Go may name more tables.
 
 What to know about the theorems on whole queries:
 
@@ -724,6 +728,20 @@ What to know about the theorems on whole queries:
   rows of them, as in `SELECT generate_series(count(*), 5)`.
 - The model reads joins from left to right, and a common table expression as the subquery
   that it names. It has no joins in parentheses, no recursion and no HAVING of its own.
+
+What to know about P10:
+
+- It has a model of its own, with INNER, CROSS, LEFT, RIGHT and FULL joins in any order, in
+  parentheses, optional, and with LATERAL; also subqueries, common table expressions and
+  GROUP BY. Conditions and expressions can be anything.
+- It is about columns that the database traces back to a NOT NULL column of a table. It relies on the
+  database for that, and for the NOT NULL.
+- It only says that the analysis misses nothing. The analysis may call a column nullable
+  that never is NULL: `a LEFT JOIN b ON ... WHERE b.id = 1`.
+- These can give NULL too, and are covered by random tests but not by the proof: a side of a
+  UNION, ROLLUP and the like, and in SQLite a column next to an aggregate without GROUP BY,
+  or out of a subquery that stands for one value. Nor does the proof cover `old` and `new` in
+  RETURNING, or recursion.
 
 ## How the rules are tested
 
@@ -757,7 +775,8 @@ What to know about the theorems on whole queries:
   selection, and rows that do not belong together show which connection is missing. sqlopt
   has to reject these queries and no others.
 - Random joins, subqueries and aggregates run on every database: a result column that is not a
-  pointer is never NULL.
+  pointer is never NULL. So do the random queries that are compared with the model of P10, with
+  joins in any order and nesting.
 - Random values of every supported type go through the real driver and back.
   Preparing a statement does not prove that the driver can encode its values.
 - Random documents are stored in JSON columns in every way that sqlopt recognises, and must

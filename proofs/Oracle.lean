@@ -1,4 +1,5 @@
 import Query
+import Nulls
 /-! The model as a program: reads one case per line and prints the SQL that
 the model expects, so that the Go renderer can be compared with it.
 Line: `<selected names>|<template>|<pre>|<picks>|<post>`; the template is in
@@ -96,9 +97,81 @@ def answerQ (ors tree : String) : String :=
   | _ => "bad query"
 end
 
+/-! NULLs of outer joins. Line: `N|<claims>|<query>|<its SQL>`, the query in prefix
+form, as internal/model/nulls.go writes it. The answer has a 1 for every table
+that the analysis flags, else a 0. If there are claims, which come from Go, the
+answer repeats them unless they miss a table. -/
+namespace Nulls
+open Whole
+
+mutual
+partial def readQ : List String → Option (Query × List String)
+  | "S" :: r => do
+    let (src, r) ← readF r
+    let (wh, r) ← readC r
+    let (cols, r) ← readL r
+    match r with
+    | "e" :: r => return (.select src wh cols (.each fun l => List.range l.length), r)
+    | "s" :: r => return (.select src wh cols .single, r)
+    | _ => none
+  | "U" :: r => do
+    let (a, r) ← readQ r
+    let (b, r) ← readQ r
+    return (.set (· ++ ·) a b, r)
+  | _ => none
+partial def readF : List String → Option (From × List String)
+  | "1" :: r => some (.one, r)
+  | "r" :: x :: r => do
+    let (rel, r) ← match r with
+      | "t" :: t :: r => do pure (Rel.table (← t.toNat?), r)
+      | "q" :: r => do let (q, r) ← readQ r; pure (Rel.sub q, r)
+      | "w" :: r => do let (q, r) ← readQ r; pure (Rel.cte q, r)
+      | "f" :: r => pure (Rel.fn fun _ => [], r)
+      | _ => none
+    return (.rel (← x.toNat?) rel, r)
+  | "j" :: m :: k :: r => do
+    let (a, r) ← readF r
+    let (b, r) ← readF r
+    let (on, r) ← readC r
+    return (.join (readMark m) (← readKind k) a b on, r)
+  | _ => none
+partial def readC (r : List String) : Option (Cond × List String) := do
+  let (qs, r) ← readQs r
+  return (.mk (fun _ _ => .u) qs, r)
+/-- The number of queries, then the queries. -/
+partial def readQs : List String → Option (Queries × List String)
+  | k :: r => do
+    let rec go : Nat → List String → Option (Queries × List String)
+      | 0, r => some (.nil, r)
+      | n+1, r => do let (q, r) ← readQ r; let (l, r) ← go n r; return (.cons q l, r)
+    go (← k.toNat?) r
+  | [] => none
+/-- The number of columns, then the columns. -/
+partial def readL : List String → Option (Cols × List String)
+  | k :: r => do
+    let rec go : Nat → List String → Option (Cols × List String)
+      | 0, r => some (.nil, r)
+      | n+1, "c" :: x :: c :: r => do let (l, r) ← go n r; return (.ref (← x.toNat?) (← c.toNat?) l, r)
+      | n+1, "x" :: r => do let (qs, r) ← readQs r; let (l, r) ← go n r; return (.expr (fun _ _ _ => none) qs l, r)
+      | _, _ => none
+    go (← k.toNat?) r
+  | [] => none
+end
+
+def answer (claims tree : String) : String :=
+  match readQ (words tree) with
+  | some (q, []) =>
+    let flags := (List.range 5).map fun t => q.may t false
+    let claimed := claims.toList.map (· == '1')
+    if claimed.length = 5 && (flags.zip claimed).all fun p => !p.1 || p.2 then claims
+    else String.ofList (flags.map fun b => if b then '1' else '0')
+  | _ => "bad query"
+end Nulls
+
 def answer (line : String) : String :=
   match line.splitOn "|" with
   | ["Q", ors, tree, _] => answerQ ors tree
+  | ["N", claims, tree, _] => Nulls.answer claims tree
   | [sel, tpl, pre, picks, post] =>
     match readT (words tpl) with
     | some (.list op l, []) =>

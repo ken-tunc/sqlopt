@@ -1,4 +1,5 @@
 import Query
+import Nulls
 /-! The theorems that SPEC.md relies on. CI compares the output with
 axioms.expected: a `sorry` or a new axiom fails the build. -/
 #print axioms Spec.required_holds
@@ -16,3 +17,6 @@ axioms.expected: a `sorry` or a new axiom fails the build. -/
 #print axioms Whole.Query.forget
 #print axioms Whole.forget_kept
 #print axioms Whole.fewer_without
+#print axioms Nulls.Query.never_null
+#print axioms Nulls.From.filled
+#print axioms Nulls.flagged_for_a_reason

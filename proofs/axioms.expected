@@ -13,3 +13,6 @@
 'Whole.Query.forget' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Whole.forget_kept' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Whole.fewer_without' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Nulls.Query.never_null' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Nulls.From.filled' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Nulls.flagged_for_a_reason' depends on axioms: [propext, Classical.choice, Quot.sound]
