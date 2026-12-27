@@ -15,5 +15,5 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 )
 
-// Until the first release.
+// For development. .github/release.sh removes this from released versions.
 replace github.com/ken-tunc/sqlopt => ../

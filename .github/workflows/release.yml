@@ -1,0 +1,121 @@
+# How to release: .github/RELEASING.md
+name: Release
+run-name: Release ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Such as v0.1.0. Once published, it can never be changed or used again.
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQLOPT_DSN: postgres://postgres@localhost/postgres
+    steps:
+      - name: The commit is on main and passed CI
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&head_sha=$GITHUB_SHA" --jq .total_count)
+          test "$runs" -gt 0
+      - name: Publishing needs an approval
+        # GitHub creates a missing environment by itself, without any reviewer.
+        run: |
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')
+          test "$rules" -gt 0
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # with all tags
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sh .github/release.sh "$VERSION"
+
+  publish:
+    needs: try
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    services:
+      postgres:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      SQLOPT_DSN: postgres://postgres@localhost/postgres
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: sh .github/release.sh "$VERSION"
+        env:
+          GH_TOKEN: "" # only the push needs it
+      - name: Push the tags, all or none
+        run: |
+          git push --atomic "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" \
+            "refs/tags/$VERSION" "refs/tags/postgres/$VERSION" "refs/tags/sqlite/$VERSION"
+
+  # A job of its own, so that it can run again if it fails: the tags exist by now.
+  announce:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Install from the public proxy
+        env:
+          GOPROXY: https://proxy.golang.org
+          GH_TOKEN: "" # only the release notes need it
+        run: |
+          go mod init example.com/app
+          for db in postgres sqlite; do
+            for wait in 10 30 60 0; do
+              go get -tool "github.com/ken-tunc/sqlopt/$db/cmd/sqlopt-$db@$VERSION" && break
+              sleep $wait
+            done
+            go tool "sqlopt-$db" version | grep -F "sqlopt-$db $VERSION "
+          done
+      - name: Write the release notes
+        run: |
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes --notes "\
+          sqlopt is in beta. To update, run this in your project, and then \`gen\`:
+
+          \`\`\`sh
+          go get github.com/ken-tunc/sqlopt/postgres@$VERSION  # or sqlopt/sqlite
+          \`\`\`
+          "

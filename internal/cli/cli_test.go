@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -307,7 +309,7 @@ func TestErrors(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range []string{"", "x", "gen a b"} {
+	for _, args := range []string{"", "x", "gen a b", "version a"} {
 		var stderr bytes.Buffer
 		if status := Main(ctx, fake{}, append([]string{"/bin/sqlopt-fake"}, strings.Fields(args)...), nil, &stderr); status != 2 || !strings.HasPrefix(stderr.String(), "usage: sqlopt-fake gen|check|lint") {
 			t.Error(args, status, stderr.String())
@@ -317,6 +319,25 @@ func TestUsage(t *testing.T) {
 	var out bytes.Buffer
 	if status := Main(ctx, fake{}, []string{"sqlopt-fake", "gen"}, &out, &out); status != 0 {
 		t.Error(out.String())
+	}
+}
+
+func TestVersion(t *testing.T) {
+	var out bytes.Buffer
+	if status := Main(ctx, fake{}, []string{"/bin/sqlopt-fake", "version"}, &out, nil); status != 0 {
+		t.Error(status)
+	}
+	if want := "sqlopt-fake " + version(debug.ReadBuildInfo()) + " " + runtime.Version() + "\n"; out.String() != want {
+		t.Errorf("%q, want %q", &out, want)
+	}
+	released := &debug.BuildInfo{Main: debug.Module{Version: "v0.1.0"}}
+	if v := version(released, true); v != "v0.1.0" {
+		t.Error(v)
+	}
+	for _, v := range []string{version(nil, false), version(&debug.BuildInfo{}, true)} {
+		if v != "(unknown version)" {
+			t.Error(v)
+		}
 	}
 }
 

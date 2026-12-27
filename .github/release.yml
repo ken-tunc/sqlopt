@@ -1,0 +1,11 @@
+# Sections of the generated release notes, by the labels of the pull requests.
+changelog:
+  categories:
+    - title: Changes that need changes in your project
+      labels: [breaking]
+    - title: New
+      labels: [enhancement]
+    - title: Fixed
+      labels: [bug]
+    - title: Other
+      labels: ["*"]

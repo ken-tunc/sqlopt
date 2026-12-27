@@ -12,6 +12,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -88,6 +90,7 @@ func load(file string) (*Config, error) {
 }
 
 const usage = `usage: %s gen|check|lint [sqlopt.json]
+       %[1]s version
 
   gen    check the queries against the database and write the Go code
   check  do the same, but only compare the code with what is there; also lint
@@ -98,12 +101,17 @@ const usage = `usage: %s gen|check|lint [sqlopt.json]
 
 // Main runs the command and returns the exit status.
 func Main(ctx context.Context, d check.Dialect, args []string, stdout, stderr io.Writer) int {
+	name := filepath.Base(args[0])
+	if len(args) == 2 && args[1] == "version" {
+		fmt.Fprintln(stdout, name, version(debug.ReadBuildInfo()), runtime.Version())
+		return 0
+	}
 	file := "sqlopt.json"
 	if len(args) == 3 {
 		file = args[2]
 	}
 	if len(args) < 2 || len(args) > 3 || !slices.Contains([]string{"gen", "check", "lint"}, args[1]) {
-		fmt.Fprintf(stderr, usage, filepath.Base(args[0]))
+		fmt.Fprintf(stderr, usage, name)
 		return 2
 	}
 	if err := run(ctx, d, args[1], file, stdout); err != nil {
@@ -111,6 +119,14 @@ func Main(ctx context.Context, d check.Dialect, args []string, stdout, stderr io
 		return 1
 	}
 	return 0
+}
+
+// version is that of the database module, which is always that of the core too.
+func version(info *debug.BuildInfo, ok bool) string {
+	if !ok || info.Main.Version == "" {
+		return "(unknown version)"
+	}
+	return info.Main.Version
 }
 
 func run(ctx context.Context, d check.Dialect, command, file string, stdout io.Writer) error {
