@@ -1,5 +1,6 @@
 import Query
 import Nulls
+import Injection
 /-! The model as a program: reads one case per line and prints the SQL that
 the model expects, so that the Go renderer can be compared with it.
 Line: `<selected names>|<template>|<pre>|<picks>|<post>`; the template is in
@@ -168,8 +169,74 @@ def answer (claims tree : String) : String :=
   | _ => "bad query"
 end Nulls
 
+/-! The exact statement. Line: `I|<query>|<calls>`, as internal/rt/injection_test.go
+writes it. Strings are in hexadecimal after an `x`. The answer is `error`, or the
+text and the values. A value that starts with `!` is one that Go refuses. -/
+namespace Injection
+
+def unhex (s : String) : Option String := do
+  let digit (c : Char) : Option Nat := "0123456789abcdef".toList.idxOf? c
+  let rec go : List Char → Option (List UInt8)
+    | [] => some []
+    | a :: b :: l => do return (UInt8.ofNat ((← digit a) * 16 + (← digit b))) :: (← go l)
+    | _ => none
+  match s.toList with
+  | 'x' :: l => String.fromUTF8? ⟨(← go l).toArray⟩
+  | _ => none
+def hex (s : String) : String :=
+  let digit (n : Nat) : Char := "0123456789abcdef".toList.getD n '?'
+  "x" ++ String.ofList (s.toUTF8.toList.flatMap fun b => [digit (b.toNat / 16), digit (b.toNat % 16)])
+
+/-- A number `k`, then `k` things. -/
+partial def many {α : Type} (one : List String → Option (α × List String)) : List String → Option (List α × List String)
+  | k :: r => do
+    let rec go : Nat → List String → Option (List α × List String)
+      | 0, r => some ([], r)
+      | n+1, r => do let (x, r) ← one r; let (l, r) ← go n r; return (x :: l, r)
+    go (← k.toNat?) r
+  | [] => none
+def nat : List String → Option (Nat × List String)
+  | n :: r => do return (← n.toNat?, r)
+  | [] => none
+
+mutual
+partial def readN : List String → Option (Node × List String)
+  | "t" :: s :: r => do return (.text (← unhex s), r)
+  | "p" :: n :: r => do return (.param (← n.toNat?), r)
+  | "o" :: f :: r => do let (b, r) ← many readN r; return (.opt (← f.toNat?) b, r)
+  | "l" :: pre :: sep :: empty :: needed :: r => do
+    let (l, r) ← many readE r
+    return (.list (← unhex pre) (← unhex sep) (← unhex empty) (needed == "1") l, r)
+  | _ => none
+partial def readE : List String → Option (Entry × List String)
+  | "i" :: f :: r => do let (b, r) ← many readN r; return (.item (← f.toNat?) b, r)
+  | "s" :: f :: fixed :: suffix :: r => do
+    let (b, r) ← many readN r
+    return (.sort (← f.toNat?) (fixed == "1") (← unhex suffix) b, r)
+  | _ => none
+end
+def readCall : List String → Option (Call String × List String)
+  | "v" :: p :: v :: r => do return (.set (← p.toNat?) (← unhex v), r)
+  | "f" :: f :: r => do return (.select (← f.toNat?), r)
+  | "k" :: f :: desc :: own :: r => do return (.order (← f.toNat?) (desc == "1") (own == "1"), r)
+  | "a" :: r => some (.everything, r)
+  | _ => none
+
+def answer (query calls : String) : String := Option.getD (dflt := "bad line") do
+  let (placeholder, r) ← match words query with | s :: r => do pure (← unhex s, r) | [] => none
+  let (parents, r) ← many nat r
+  let (filters, r) ← many (many nat) r
+  let (body, []) ← many readN r | none
+  let (cs, []) ← many readCall (words calls) | none
+  let send := fun _ (v : String) => if v.startsWith "!" then none else some v
+  match Query.sql { placeholder, parents, filters, body } send cs with
+  | none => return "error"
+  | some (text, values) => return " ".intercalate (hex text :: values.map fun | some v => hex v | none => "nil")
+end Injection
+
 def answer (line : String) : String :=
   match line.splitOn "|" with
+  | ["I", query, calls] => Injection.answer query calls
   | ["Q", ors, tree, _] => answerQ ors tree
   | ["N", claims, tree, _] => Nulls.answer claims tree
   | [sel, tpl, pre, picks, post] =>

@@ -11,14 +11,15 @@ prove:
 	cd proofs && lean -o build/Spec.olean -c build/Spec.c Spec.lean
 	cd proofs && LEAN_PATH=build lean -o build/Query.olean -c build/Query.c Query.lean
 	cd proofs && LEAN_PATH=build lean -o build/Nulls.olean -c build/Nulls.c Nulls.lean
+	cd proofs && LEAN_PATH=build lean -o build/Injection.olean -c build/Injection.c Injection.lean
 	cd proofs && LEAN_PATH=build lean Axioms.lean > build/axioms.txt
 	diff proofs/axioms.expected proofs/build/axioms.txt
 
-# Compare Go with the proved model: the renderer on random templates, and
-# reading plus rendering on random SQL.
+# Compare Go with the proved models: the renderer on random templates, the exact
+# statements after random calls, and reading plus rendering on random SQL.
 model: prove
 	cd proofs && LEAN_PATH=build lean -c build/Oracle.c Oracle.lean
-	cd proofs && leanc -O2 -o build/oracle build/Spec.c build/Query.c build/Nulls.c build/Oracle.c
+	cd proofs && leanc -O2 -o build/oracle build/Spec.c build/Query.c build/Nulls.c build/Injection.c build/Oracle.c
 	SQLOPT_ORACLE=$(CURDIR)/proofs/build/oracle SQLOPT_CASES=$(CASES) go test -count=1 -run TestAgainstModel -v ./internal/rt ./internal/query
 
 # Break the code in one place at a time; the tests must notice every change.

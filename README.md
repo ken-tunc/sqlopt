@@ -151,7 +151,9 @@ what an author, human or AI, would have to change to get around the checks.
 rules are modelled and proved in Lean ([proofs/](proofs)): for whole queries with joins and
 subqueries, rows of other tenants have no influence on the result, and forgetting a
 permission adds no row. An outer join never makes a result column NULL that is not a
-pointer in Go. The Go code is compared with that model on random queries.
+pointer in Go. No value has influence on the SQL text, so there is no SQL injection; the
+[premises](SPEC.md#properties) are that the driver sends values apart from the text, and that no
+database function runs them as SQL. The Go code is compared with that model on random queries.
 Random queries also run on real databases, and mutation tests check the tests.
 
 ```sh
