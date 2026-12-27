@@ -138,7 +138,8 @@ what an author, human or AI, would have to change to get around the checks.
 [SPEC.md](SPEC.md) lists the rules and the properties they give. The selection
 rules are modelled and proved in Lean ([proofs/](proofs)): for whole queries with joins and
 subqueries, rows of other tenants have no influence on the result, and forgetting a
-permission adds no row. The Go code is compared with that model on random queries.
+permission adds no row. An outer join never makes a result column NULL that is not a
+pointer in Go. The Go code is compared with that model on random queries.
 Random queries also run on real databases, and mutation tests check the tests.
 
 ```sh

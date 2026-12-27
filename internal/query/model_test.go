@@ -36,3 +36,27 @@ func TestAgainstModelOfQueries(t *testing.T) {
 		return "Q|" + strings.Join(w.Or, " ") + "|" + strings.TrimSpace(w.Tree) + "|" + strings.ReplaceAll(w.SQL, "\n", " "), fmt.Sprintf("%v true", err == nil), true
 	})
 }
+
+// TestAgainstModelOfNulls compares MayBeNull with the analysis that
+// proofs/Nulls.lean is about. They have to agree on every table.
+func TestAgainstModelOfNulls(t *testing.T) {
+	has := func(string, string) bool { return true }
+	model.Compare(t, 50000, func(r *rand.Rand) (line, got string, ok bool) {
+		n := model.NewNulls(r, false)
+		qs, err := query.Parse("q.sql", "-- name: Q :many\n"+n.SQL, query.Options{})
+		if err != nil {
+			if !strings.Contains(err.Error(), "marker") {
+				t.Fatalf("%v\n%s", err, n.SQL)
+			}
+			return "", "", false // where a CTE or a subquery may not have one
+		}
+		for _, table := range model.NullTables {
+			got += map[bool]string{true: "1", false: "0"}[qs[0].MayBeNull(table, has)]
+		}
+		claims := ""
+		if n.Comma {
+			claims = got
+		}
+		return "N|" + claims + "|" + n.Tree + "|" + strings.ReplaceAll(n.SQL, "\n", " "), got, true
+	})
+}

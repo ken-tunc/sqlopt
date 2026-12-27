@@ -65,6 +65,7 @@ func TestConditions(t *testing.T)  { property.Conditions(t, opener(t)) }
 func TestStatements(t *testing.T)  { property.Statements(t, opener(t)) }
 func TestPermissions(t *testing.T) { property.Permissions(t, opener(t)) }
 func TestWhole(t *testing.T)       { property.Whole(t, opener(t)) }
+func TestNulls(t *testing.T)       { property.Nulls(t, opener(t)) }
 func TestSmall(t *testing.T)       { property.Small(t, opener) }
 func TestWrites(t *testing.T)      { property.Writes(t, opener) }
 func TestFilters(t *testing.T)     { property.Filters(t, opener(t)) }
@@ -239,6 +240,18 @@ func TestCanonical(t *testing.T) {
 	}
 	if canonical("SELECT id FROM a ORDER BY y, x") == canonical("SELECT id FROM a ORDER BY y, x DESC") {
 		t.Error("directions are not told apart")
+	}
+	// SQLite makes up names with random numbers for this one.
+	many := "SELECT t1.id FROM a LEFT JOIN (a t1 LEFT JOIN a t2 ON t2.x = t1.x"
+	for i := 3; i <= 6; i++ {
+		many += fmt.Sprintf(" JOIN a t%d ON t%[1]d.x = t1.x", i)
+	}
+	if many += ") ON a.id = t6.id"; canonical(many) != canonical(many) {
+		t.Error("the same statement is not equal to itself")
+	}
+	// What comes after the comment with these names still counts.
+	if canonical(many+" WHERE a.y = 'b'") == canonical(many+" WHERE a.y = 'c'") {
+		t.Error("conditions after a comment on the plan are not told apart")
 	}
 	if _, err := s.Canonical(ctx, "SELECT nothing FROM a", nil); err == nil {
 		t.Error("an invalid statement was accepted")

@@ -157,6 +157,9 @@ func (s *session) Canonical(_ context.Context, sql string, _ []schema.Type) (str
 	defer st.Close()
 	var b strings.Builder
 	for st.Step() {
+		if st.ColumnText(1) == "Explain" {
+			continue // a comment on the plan, which does nothing and can have random numbers
+		}
 		for i := range st.ColumnCount() {
 			fmt.Fprintf(&b, "%q ", st.ColumnText(i))
 		}
