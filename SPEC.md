@@ -207,6 +207,62 @@ What this does not guarantee:
   decimal in a `float64`.
 - Any of this for a type with its own `UnmarshalJSON`, inside that method.
 
+### Ranges
+
+The ranges that PostgreSQL brings along have the Go type `pgrange.Range`. If the schema
+or a query uses one, the package `pgrange` is generated below your package.
+
+| PostgreSQL | Go |
+|---|---|
+| `tstzrange`, `tsrange`, `daterange` | `pgrange.Range[time.Time]` |
+| `int4range` | `pgrange.Range[int32]` |
+| `int8range` | `pgrange.Range[int64]` |
+| `numrange` | `pgrange.Range[string]` |
+
+```go
+pgrange.Of(from, to)                                             // [from,to)
+pgrange.From(from)                                               // [from,)
+pgrange.Until(to)                                                // (,to)
+pgrange.New(pgrange.Excluding(from), pgrange.Including(to))      // (from,to]
+pgrange.New(pgrange.Unbounded[int32](), pgrange.Unbounded[int32]()) // (,)
+pgrange.Empty[time.Time]()                                       // empty
+
+lower, upper, ok := period.Bounds() // ok is false for an empty range
+from, ok := lower.Value()           // ok is false if there is no lower bound
+```
+
+A nullable range is a pointer, like other types. These are errors when a value is sent,
+before the database is asked:
+
+- The zero value, of a range or of a bound. A forgotten range must not match every row.
+- A range that contains nothing but is not `Empty`, such as `[a,a)`, or `(1,2)` for
+  integers. PostgreSQL would store `empty` and forget the bounds, and as a condition,
+  `period @> 'empty'` is true for every row. Two times also count as equal if they differ
+  by less than PostgreSQL can store.
+- A range that ends before it starts.
+- A bound of a `numrange` that is not a plain decimal number, `NaN`, `Infinity` or
+  `-Infinity`. That excludes `1e3`.
+
+What to know about the values:
+
+- Times are cut off to microseconds, and to the day for `daterange`, like single values. So
+  a bound is equal to the same `time.Time` stored in a column of its own.
+- PostgreSQL turns ranges of integers and dates into the form `[a,b)`. `[1,3]` comes back
+  as `[1,4)`.
+- A bound of `infinity`, which is not the same as no bound, is an error when it is read:
+  `time.Time` cannot hold it.
+- Ranges come as text, and its form depends on the session. Any `TimeZone` works. Reading
+  times needs the default `DateStyle`, `ISO`; with another one it is an error, because
+  `01-02-2026` could be misread. Sending works with all of them.
+- `encoding/json` refuses to write a range or a bound. Write the values of the bounds, in
+  the form that you need.
+
+`period @> :at` takes a range, because PostgreSQL gives a value without a type that of the
+other side. To look for a point in time, write `period @> :at::timestamptz`.
+
+Not supported yet are multiranges, arrays of ranges, and types made with
+`CREATE TYPE ... AS RANGE`.
+
 ### SQLite
 
 SQLite knows the types of columns, but not those of values and expressions. It also
@@ -396,6 +452,9 @@ What to know about the theorems on whole queries:
 - Random documents are stored in JSON columns in every way that sqlopt recognises, and must
   come back the same. With one unknown field added at a random place, reading them must
   fail and name the field.
+- Random ranges, also empty ones and those without bounds, are sent and read in sessions
+  with different settings for `TimeZone` and `DateStyle`. `lower()`, `upper()` and similar
+  functions have to confirm what PostgreSQL has stored.
 - Two transactions run against each other for every option, on databases with different
   defaults: what one sees of the other, which writes fail, and which locks are held.
 - Random calls, transactions and changes of the schema run on two SQLite databases, one with

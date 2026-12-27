@@ -135,6 +135,10 @@ func (w *writer) scan(row string) string {
 			d = "rt.ScanNullJSON(" + d + ")"
 		case c.Type.Array:
 			d = "rt.ScanArray(" + d + ")"
+		case c.Type.Range != "" && c.NotNull:
+			d = fmt.Sprintf("rt.ScanRange(%s, %q)", d, c.Type.Range)
+		case c.Type.Range != "":
+			d = fmt.Sprintf("rt.ScanNullRange(%s, %q)", d, c.Type.Range)
 		}
 		dest = append(dest, d)
 	}
@@ -226,6 +230,15 @@ func (w *writer) args(frag int) (sig, set string) {
 			continue
 		}
 		t, value := w.g.typeOf(w.page, v.Type, v.ID), name
+		if v.Type.Range != "" {
+			call := "SetRange"
+			if v.Null {
+				t, call = "*"+t, "SetNullRange"
+			}
+			sig += name + " " + t
+			set += fmt.Sprintf("rt.%s(s, %d, %s, %q)\n", call, p, name, v.Type.Range)
+			continue
+		}
 		switch {
 		case v.Type.Array && v.Null:
 			value = "rt.NullArray(" + name + ")"

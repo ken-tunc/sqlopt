@@ -269,7 +269,7 @@ replace (
 		"third/uuid/uuid.go":         "package uuid\n\nimport _ \"database/sql/driver\"\nimport _ \"os\"\n",
 		"gen/db.go":                  strings.TrimPrefix(imports("database/sql", "example.com/fake/stdlib"), "//go:build never\n\n"),
 		"testdb/db.go":               imports("database/sql"),
-		"ok.go":                      imports("fmt", "example.com/app/gen", "example.com/orm/ok", "example.com/uuid", "os/exec"),
+		"ok.go":                      imports("fmt", "example.com/app/gen", "example.com/app/gen/pgrange", "example.com/orm/ok", "example.com/uuid", "os/exec"),
 		"ok.txt":                     "import",
 	})
 	if status, _, errs := sqlopt(dir, "lint"); status != 0 {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"github.com/ken-tunc/sqlopt/internal/testdoc"
 	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/internal/rt"
+	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/pgrange"
 	"time"
 )
 
@@ -815,4 +816,356 @@ func (q *Queries) GetDocument(id DocumentID) *GetDocumentQuery {
 // One runs the query. It fails unless there is exactly one row.
 func (q *GetDocumentQuery) One(ctx context.Context) (GetDocumentRow, error) {
 	return rt.One(ctx, q.s, func(r *GetDocumentRow) []any { return []any{rt.ScanJSON(&r.AJsonb)} })
+}
+
+var queryAddRange = &rt.Query{
+	Name:        "AddRange",
+	Placeholder: "$",
+	Params:      []string{"id", "a_tstzrange", "a_tsrange", "a_daterange", "a_int4range", "a_int8range", "a_numrange", "other_tstzrange", "other_tsrange", "other_daterange", "other_int4range", "other_int8range", "other_numrange"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO ranges (id, a_tstzrange, a_tsrange, a_daterange, a_int4range, a_int8range, a_numrange, other_tstzrange, other_tsrange, other_daterange, other_int4range, other_int8range, other_numrange)\nVALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 5},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 6},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 7},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 8},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 9},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 10},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 11},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 12},
+		{Kind: rt.Text, Text: ")\nRETURNING *"},
+	},
+}
+
+// AddRangeQuery is a AddRange query that has not run yet.
+type AddRangeQuery struct {
+	s *rt.State
+}
+
+// AddRange starts the query at all.sql:96.
+func (q *Queries) AddRange(id RangeID, aTstzrange pgrange.Range[time.Time], aTsrange pgrange.Range[time.Time], aDaterange pgrange.Range[time.Time], aInt4range pgrange.Range[int32], aInt8range pgrange.Range[int64], aNumrange pgrange.Range[string], otherTstzrange *pgrange.Range[time.Time], otherTsrange *pgrange.Range[time.Time], otherDaterange *pgrange.Range[time.Time], otherInt4range *pgrange.Range[int32], otherInt8range *pgrange.Range[int64], otherNumrange *pgrange.Range[string]) *AddRangeQuery {
+	s := rt.New(q.db, queryAddRange)
+	s.Set(0, id)
+	rt.SetRange(s, 1, aTstzrange, "timestamptz")
+	rt.SetRange(s, 2, aTsrange, "timestamp")
+	rt.SetRange(s, 3, aDaterange, "date")
+	rt.SetRange(s, 4, aInt4range, "int4")
+	rt.SetRange(s, 5, aInt8range, "int8")
+	rt.SetRange(s, 6, aNumrange, "numeric")
+	rt.SetNullRange(s, 7, otherTstzrange, "timestamptz")
+	rt.SetNullRange(s, 8, otherTsrange, "timestamp")
+	rt.SetNullRange(s, 9, otherDaterange, "date")
+	rt.SetNullRange(s, 10, otherInt4range, "int4")
+	rt.SetNullRange(s, 11, otherInt8range, "int8")
+	rt.SetNullRange(s, 12, otherNumrange, "numeric")
+	h := &AddRangeQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddRangeQuery) One(ctx context.Context) (Range, error) {
+	return rt.One(ctx, q.s, func(r *Range) []any {
+		return []any{&r.ID, rt.ScanRange(&r.ATstzrange, "timestamptz"), rt.ScanRange(&r.ATsrange, "timestamp"), rt.ScanRange(&r.ADaterange, "date"), rt.ScanRange(&r.AInt4range, "int4"), rt.ScanRange(&r.AInt8range, "int8"), rt.ScanRange(&r.ANumrange, "numeric"), rt.ScanNullRange(&r.OtherTstzrange, "timestamptz"), rt.ScanNullRange(&r.OtherTsrange, "timestamp"), rt.ScanNullRange(&r.OtherDaterange, "date"), rt.ScanNullRange(&r.OtherInt4range, "int4"), rt.ScanNullRange(&r.OtherInt8range, "int8"), rt.ScanNullRange(&r.OtherNumrange, "numeric")}
+	})
+}
+
+var queryFindRange = &rt.Query{
+	Name:        "FindRange",
+	Placeholder: "$",
+	Params:      []string{"id", "a_tstzrange", "a_tsrange", "a_daterange", "a_int4range", "a_int8range", "a_numrange"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT * FROM ranges\nWHERE id = "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: "\nAND a_tstzrange = "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: "\nAND a_tsrange = "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: "\nAND a_daterange = "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: "\nAND a_int4range = "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: "\nAND a_int8range = "},
+		{Kind: rt.Param, Param: 5},
+		{Kind: rt.Text, Text: "\nAND a_numrange = "},
+		{Kind: rt.Param, Param: 6},
+	},
+}
+
+// FindRangeQuery is a FindRange query that has not run yet.
+type FindRangeQuery struct {
+	s *rt.State
+}
+
+// FindRange starts the query at all.sql:101.
+func (q *Queries) FindRange(id RangeID, aTstzrange pgrange.Range[time.Time], aTsrange pgrange.Range[time.Time], aDaterange pgrange.Range[time.Time], aInt4range pgrange.Range[int32], aInt8range pgrange.Range[int64], aNumrange pgrange.Range[string]) *FindRangeQuery {
+	s := rt.New(q.db, queryFindRange)
+	s.Set(0, id)
+	rt.SetRange(s, 1, aTstzrange, "timestamptz")
+	rt.SetRange(s, 2, aTsrange, "timestamp")
+	rt.SetRange(s, 3, aDaterange, "date")
+	rt.SetRange(s, 4, aInt4range, "int4")
+	rt.SetRange(s, 5, aInt8range, "int8")
+	rt.SetRange(s, 6, aNumrange, "numeric")
+	h := &FindRangeQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *FindRangeQuery) One(ctx context.Context) (Range, error) {
+	return rt.One(ctx, q.s, func(r *Range) []any {
+		return []any{&r.ID, rt.ScanRange(&r.ATstzrange, "timestamptz"), rt.ScanRange(&r.ATsrange, "timestamp"), rt.ScanRange(&r.ADaterange, "date"), rt.ScanRange(&r.AInt4range, "int4"), rt.ScanRange(&r.AInt8range, "int8"), rt.ScanRange(&r.ANumrange, "numeric"), rt.ScanNullRange(&r.OtherTstzrange, "timestamptz"), rt.ScanNullRange(&r.OtherTsrange, "timestamp"), rt.ScanNullRange(&r.OtherDaterange, "date"), rt.ScanNullRange(&r.OtherInt4range, "int4"), rt.ScanNullRange(&r.OtherInt8range, "int8"), rt.ScanNullRange(&r.OtherNumrange, "numeric")}
+	})
+}
+
+var queryDescribeRange = &rt.Query{
+	Name:        "DescribeRange",
+	Placeholder: "$",
+	Params:      []string{"id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT lower(a_tstzrange) AS tstz_lower, upper(a_tstzrange) AS tstz_upper, lower_inc(a_tstzrange) AS tstz_lower_inc, upper_inc(a_tstzrange) AS tstz_upper_inc, isempty(a_tstzrange) AS tstz_empty,\nlower(a_tsrange) AS ts_lower, upper(a_tsrange) AS ts_upper, lower_inc(a_tsrange) AS ts_lower_inc, upper_inc(a_tsrange) AS ts_upper_inc, isempty(a_tsrange) AS ts_empty,\nlower(a_daterange) AS date_lower, upper(a_daterange) AS date_upper, lower_inc(a_daterange) AS date_lower_inc, upper_inc(a_daterange) AS date_upper_inc, isempty(a_daterange) AS date_empty,\nlower(a_int4range) AS int4_lower, upper(a_int4range) AS int4_upper, lower_inc(a_int4range) AS int4_lower_inc, upper_inc(a_int4range) AS int4_upper_inc, isempty(a_int4range) AS int4_empty,\nlower(a_int8range) AS int8_lower, upper(a_int8range) AS int8_upper, lower_inc(a_int8range) AS int8_lower_inc, upper_inc(a_int8range) AS int8_upper_inc, isempty(a_int8range) AS int8_empty,\nlower(a_numrange) AS num_lower, upper(a_numrange) AS num_upper, lower_inc(a_numrange) AS num_lower_inc, upper_inc(a_numrange) AS num_upper_inc, isempty(a_numrange) AS num_empty\nFROM ranges WHERE id = "},
+		{Kind: rt.Param, Param: 0},
+	},
+}
+
+// DescribeRangeRow is a result row of DescribeRange.
+type DescribeRangeRow struct {
+	TstzLower    *time.Time
+	TstzUpper    *time.Time
+	TstzLowerInc *bool
+	TstzUpperInc *bool
+	TstzEmpty    *bool
+	TsLower      *time.Time
+	TsUpper      *time.Time
+	TsLowerInc   *bool
+	TsUpperInc   *bool
+	TsEmpty      *bool
+	DateLower    *time.Time
+	DateUpper    *time.Time
+	DateLowerInc *bool
+	DateUpperInc *bool
+	DateEmpty    *bool
+	Int4Lower    *int32
+	Int4Upper    *int32
+	Int4LowerInc *bool
+	Int4UpperInc *bool
+	Int4Empty    *bool
+	Int8Lower    *int64
+	Int8Upper    *int64
+	Int8LowerInc *bool
+	Int8UpperInc *bool
+	Int8Empty    *bool
+	NumLower     *string
+	NumUpper     *string
+	NumLowerInc  *bool
+	NumUpperInc  *bool
+	NumEmpty     *bool
+}
+
+// DescribeRangeQuery is a DescribeRange query that has not run yet.
+type DescribeRangeQuery struct {
+	s *rt.State
+}
+
+// DescribeRange starts the query at all.sql:111.
+func (q *Queries) DescribeRange(id RangeID) *DescribeRangeQuery {
+	s := rt.New(q.db, queryDescribeRange)
+	s.Set(0, id)
+	h := &DescribeRangeQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *DescribeRangeQuery) One(ctx context.Context) (DescribeRangeRow, error) {
+	return rt.One(ctx, q.s, func(r *DescribeRangeRow) []any {
+		return []any{&r.TstzLower, &r.TstzUpper, &r.TstzLowerInc, &r.TstzUpperInc, &r.TstzEmpty, &r.TsLower, &r.TsUpper, &r.TsLowerInc, &r.TsUpperInc, &r.TsEmpty, &r.DateLower, &r.DateUpper, &r.DateLowerInc, &r.DateUpperInc, &r.DateEmpty, &r.Int4Lower, &r.Int4Upper, &r.Int4LowerInc, &r.Int4UpperInc, &r.Int4Empty, &r.Int8Lower, &r.Int8Upper, &r.Int8LowerInc, &r.Int8UpperInc, &r.Int8Empty, &r.NumLower, &r.NumUpper, &r.NumLowerInc, &r.NumUpperInc, &r.NumEmpty}
+	})
+}
+
+var queryCovering = &rt.Query{
+	Name:        "Covering",
+	Placeholder: "$",
+	Params:      []string{"at", "part"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "Around"},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT r.id, o.other_daterange AS next, o.a_int4range AS numbers FROM ranges r LEFT JOIN ranges o ON o.id = r.id + 1\n"},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "r.a_tstzrange @> "},
+				{Kind: rt.Param, Param: 0},
+				{Kind: rt.Text, Text: ":: timestamptz"},
+			}},
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "r.a_tstzrange @> "},
+				{Kind: rt.Param, Param: 1},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\nORDER BY r.id"},
+	},
+}
+
+// CoveringRow is a result row of Covering.
+type CoveringRow struct {
+	ID      *RangeID
+	Next    *pgrange.Range[time.Time]
+	Numbers *pgrange.Range[int32]
+}
+
+// CoveringQuery is a Covering query that has not run yet.
+type CoveringQuery struct {
+	s *rt.State
+}
+
+// Covering starts the query at all.sql:121.
+func (q *Queries) Covering(at time.Time) *CoveringQuery {
+	s := rt.New(q.db, queryCovering)
+	s.Set(0, at)
+	h := &CoveringQuery{s: s}
+	return h
+}
+
+// Around selects the fragment at all.sql:125.
+func (q *CoveringQuery) Around(part pgrange.Range[time.Time]) {
+	s := q.s
+	s.Select(1)
+	rt.SetRange(s, 1, part, "timestamptz")
+}
+
+// All runs the query and returns every row.
+func (q *CoveringQuery) All(ctx context.Context) ([]CoveringRow, error) {
+	return rt.All(ctx, q.s, func(r *CoveringRow) []any {
+		return []any{&r.ID, rt.ScanNullRange(&r.Next, "date"), rt.ScanNullRange(&r.Numbers, "int4")}
+	})
+}
+
+var queryBoundOf = &rt.Query{
+	Name:        "BoundOf",
+	Placeholder: "$",
+	Params:      []string{"at", "range", "clock", "ts_range", "day", "date_range"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ":: timestamptz = lower("},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ":: tstzrange) AS tstz, "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ":: timestamp = lower("},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ":: tsrange) AS ts, "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: ":: date = lower("},
+		{Kind: rt.Param, Param: 5},
+		{Kind: rt.Text, Text: ":: daterange) AS date"},
+	},
+}
+
+// BoundOfRow is a result row of BoundOf.
+type BoundOfRow struct {
+	Tstz *bool
+	Ts   *bool
+	Date *bool
+}
+
+// BoundOfQuery is a BoundOf query that has not run yet.
+type BoundOfQuery struct {
+	s *rt.State
+}
+
+// BoundOf starts the query at all.sql:129.
+func (q *Queries) BoundOf(at time.Time, range_ pgrange.Range[time.Time], clock time.Time, tsRange pgrange.Range[time.Time], day time.Time, dateRange pgrange.Range[time.Time]) *BoundOfQuery {
+	s := rt.New(q.db, queryBoundOf)
+	s.Set(0, at)
+	rt.SetRange(s, 1, range_, "timestamptz")
+	s.Set(2, clock)
+	rt.SetRange(s, 3, tsRange, "timestamp")
+	s.Set(4, day)
+	rt.SetRange(s, 5, dateRange, "date")
+	h := &BoundOfQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *BoundOfQuery) One(ctx context.Context) (BoundOfRow, error) {
+	return rt.One(ctx, q.s, func(r *BoundOfRow) []any { return []any{&r.Tstz, &r.Ts, &r.Date} })
+}
+
+var queryReadRange = &rt.Query{
+	Name:        "ReadRange",
+	Placeholder: "$",
+	Params:      []string{"tstz", "ts", "date", "num"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ":: text:: tstzrange AS tstz, "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ":: text:: tsrange AS ts, "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ":: text:: daterange AS date, "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ":: text:: numrange AS num"},
+	},
+}
+
+// ReadRangeRow is a result row of ReadRange.
+type ReadRangeRow struct {
+	Tstz *pgrange.Range[time.Time]
+	Ts   *pgrange.Range[time.Time]
+	Date *pgrange.Range[time.Time]
+	Num  *pgrange.Range[string]
+}
+
+// ReadRangeQuery is a ReadRange query that has not run yet.
+type ReadRangeQuery struct {
+	s *rt.State
+}
+
+// ReadRange starts the query at all.sql:133.
+func (q *Queries) ReadRange(tstz string, ts string, date string, num string) *ReadRangeQuery {
+	s := rt.New(q.db, queryReadRange)
+	s.Set(0, tstz)
+	s.Set(1, ts)
+	s.Set(2, date)
+	s.Set(3, num)
+	h := &ReadRangeQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *ReadRangeQuery) One(ctx context.Context) (ReadRangeRow, error) {
+	return rt.One(ctx, q.s, func(r *ReadRangeRow) []any {
+		return []any{rt.ScanNullRange(&r.Tstz, "timestamptz"), rt.ScanNullRange(&r.Ts, "timestamp"), rt.ScanNullRange(&r.Date, "date"), rt.ScanNullRange(&r.Num, "numeric")}
+	})
 }

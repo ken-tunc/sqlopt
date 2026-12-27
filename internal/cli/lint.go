@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ken-tunc/sqlopt/internal/gen"
 )
 
 // never may not be imported outside the generated code: these run SQL, or get
@@ -58,7 +60,7 @@ func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 		switch {
 		case slices.Contains(never, im.path):
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; write the query in %s", im.at, im.path, cfg.Queries))
-		case im.path == cfg.Import || within(im.path, module) && inModule(root, strings.TrimPrefix(im.path, module)):
+		case im.path == cfg.Import || im.path == cfg.Import+"/"+gen.RangePackage || within(im.path, module) && inModule(root, strings.TrimPrefix(im.path, module)):
 		case slices.ContainsFunc(cfg.AllowImports, func(a string) bool { return within(im.path, a) }):
 		case within(im.path, driverModule):
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; it is the database driver", im.at, im.path))

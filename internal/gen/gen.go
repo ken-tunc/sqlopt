@@ -49,6 +49,7 @@ type generator struct {
 	names  map[string]string // name of an imported package -> its path
 	arrays bool
 	docs   bool
+	ranges bool
 }
 
 // Generate returns the files of the package by relative path.
@@ -57,7 +58,7 @@ func Generate(in Input) (map[string][]byte, error) {
 	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows", "TxOption"} {
 		g.decls[n] = "sqlopt itself"
 	}
-	g.names = map[string]string{"context": "context", "time": "time", "sql": "database/sql", "rt": in.Import + "/internal/rt"}
+	g.names = map[string]string{"context": "context", "time": "time", "sql": "database/sql", "rt": in.Import + "/internal/rt", "pgrange": in.Import + "/" + RangePackage}
 	for _, o := range in.TxOptions {
 		g.decls[o.Name] = "sqlopt itself"
 	}
@@ -90,6 +91,10 @@ func Generate(in Input) (map[string][]byte, error) {
 	}
 	if g.docs {
 		g.files["internal/rt/json.go"] = append([]byte(Header), rt.JSONSource...)
+	}
+	if g.ranges {
+		g.files["internal/rt/range.go"] = append([]byte(Header), rt.RangeSource...)
+		g.files[RangePackage+"/pgrange.go"] = fmt.Appendf(nil, Header+rangeSource, in.Import+"/internal/rt")
 	}
 	if g.Reuse {
 		g.files["internal/rt/reuse.go"] = append([]byte(Header), rt.ReuseSource...)
@@ -144,6 +149,12 @@ func (g *generator) typeOf(p *page, t schema.Type, id string) string {
 		name = id
 	case t.Enum != "":
 		name = schema.GoName(t.Enum)
+	case t.Range != "":
+		g.ranges = true
+		p.use(g.Import + "/" + RangePackage)
+		if strings.Contains(name, "time.") {
+			p.use("time")
+		}
 	case name == "time.Time":
 		p.use("time")
 	}
@@ -279,6 +290,56 @@ func (g *generator) models() error {
 	}
 	return g.emit("models.go", p)
 }
+
+// ---- ranges ----
+
+// RangePackage is the directory, below the generated package, of the types for
+// ranges. They have a package of their own because the names of tables, enums and
+// queries can be anything.
+const RangePackage = "pgrange"
+
+const rangeSource = `// Package pgrange has the Go types for ranges of PostgreSQL.
+package pgrange
+
+import %q
+
+// Range is a range of PostgreSQL. The zero value is not a range, and using it in a
+// query is an error.
+type Range[T rt.Element] = rt.Range[T]
+
+// Bound is one end of a Range.
+type Bound[T rt.Element] = rt.Bound[T]
+
+// Of returns the range [from,to), which includes from and excludes to.
+func Of[T rt.Element](from, to T) Range[T] {
+	return rt.NewRange(rt.Including(from), rt.Excluding(to))
+}
+
+// From returns the range [from,), which has no upper bound.
+func From[T rt.Element](from T) Range[T] {
+	return rt.NewRange(rt.Including(from), rt.Unbounded[T]())
+}
+
+// Until returns the range (,to), which has no lower bound and excludes to.
+func Until[T rt.Element](to T) Range[T] {
+	return rt.NewRange(rt.Unbounded[T](), rt.Excluding(to))
+}
+
+// New returns the range between any two bounds.
+func New[T rt.Element](lower, upper Bound[T]) Range[T] { return rt.NewRange(lower, upper) }
+
+// Empty returns the range that contains nothing.
+func Empty[T rt.Element]() Range[T] { return rt.Empty[T]() }
+
+// Including returns a bound that belongs to the range.
+func Including[T rt.Element](v T) Bound[T] { return rt.Including(v) }
+
+// Excluding returns a bound that does not belong to the range.
+func Excluding[T rt.Element](v T) Bound[T] { return rt.Excluding(v) }
+
+// Unbounded returns the bound of a range that does not end on this side.
+func Unbounded[T rt.Element]() Bound[T] { return rt.Unbounded[T]() }
+`
 
 // ---- database handle ----
 

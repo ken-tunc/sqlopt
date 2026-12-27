@@ -4,6 +4,7 @@ package gen
 
 import (
 	"github.com/ken-tunc/sqlopt/internal/testdoc"
+	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/pgrange"
 	"time"
 )
 
@@ -11,6 +12,11 @@ import (
 //
 //   - documents.id
 type DocumentID int32
+
+// RangeID is the type of these columns:
+//
+//   - ranges.id
+type RangeID int32
 
 // Mood is the enum mood.
 type Mood string
@@ -78,6 +84,23 @@ type OptionalList struct {
 	AUUID    []string
 	AMood    []Mood
 	ASmall   []int32
+}
+
+// Range is a row of ranges.
+type Range struct {
+	ID             RangeID
+	ATstzrange     pgrange.Range[time.Time]
+	ATsrange       pgrange.Range[time.Time]
+	ADaterange     pgrange.Range[time.Time]
+	AInt4range     pgrange.Range[int32]
+	AInt8range     pgrange.Range[int64]
+	ANumrange      pgrange.Range[string]
+	OtherTstzrange *pgrange.Range[time.Time]
+	OtherTsrange   *pgrange.Range[time.Time]
+	OtherDaterange *pgrange.Range[time.Time]
+	OtherInt4range *pgrange.Range[int32]
+	OtherInt8range *pgrange.Range[int64]
+	OtherNumrange  *pgrange.Range[string]
 }
 
 // Required is a row of required.
