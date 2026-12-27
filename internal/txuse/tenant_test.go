@@ -31,6 +31,10 @@ func f(tx *gen.Tx, c chooser, i inTx, h harmless, d struct{ *gen.DB }) {
 func g[T chooser](x T) *gen.TenantDB {
 	return x.ForTenant(1) // found
 }
+type anyChooser[T any] interface{ ForTenant(int) T }
+func h[T any](x anyChooser[T]) T {
+	return x.ForTenant(1) // found
+}
 `
 	var want []string
 	for _, line := range strings.Split(src, "\n") {

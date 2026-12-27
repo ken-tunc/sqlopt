@@ -223,6 +223,11 @@ func TestTenant(t *testing.T) {
 	if status, _, errs := sqlopt(dir, "lint"); status != 0 {
 		t.Fatal(errs)
 	}
+	// A //line comment does not make a test out of a file.
+	put(t, dir, "web/web.go", strings.Replace(call("web"), "func org(", "//line x_test.go:1\nfunc org2(", 1))
+	if status, _, errs := sqlopt(dir, "lint"); status != 1 || !strings.HasPrefix(errs, filepath.Join(dir, "web/web.go")+":6:49: ForTenant chooses the tenant") {
+		t.Errorf("got %d\n%s", status, errs)
+	}
 	put(t, dir, "web/web.go", strings.Replace(call("web"), "org(", "org2(", 1))
 	put(t, dir, "auth/deep/deep.go", call("deep"))
 	const found = ":5:48: ForTenant chooses the tenant, which only the packages under tenant_from may do; take a *TenantDB or *TenantTx as a parameter instead\n"

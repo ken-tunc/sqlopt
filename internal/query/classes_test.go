@@ -189,6 +189,8 @@ func TestChildrenRejected(t *testing.T) {
 		{"INSERT INTO files (id, doc) VALUES (1, " + parent + ") ON CONFLICT (id) DO UPDATE SET v = 1", "ON CONFLICT DO UPDATE on files needs WHERE files.doc = excluded.doc, without @opt (it is listed under through)"},
 		{"INSERT INTO files (id, doc) VALUES (1, " + parent + ") ON CONFLICT (id) DO UPDATE SET v = 1 WHERE files.doc = :doc", "needs WHERE files.doc = excluded.doc"},
 		{"INSERT INTO files (id, doc) VALUES (1, " + parent + ") ON CONFLICT (id) DO UPDATE SET doc = 1 WHERE files.doc = excluded.doc", "files.doc cannot be changed"},
+		{"INSERT INTO files (doc, doc) VALUES (" + parent + ", 7)", "files.doc is named twice"},
+		{"INSERT INTO files (doc) VALUES", "files.doc must come from a row of docs"},
 		{"INSERT OR REPLACE INTO files (id, doc) VALUES (1, " + parent + ")", "OR REPLACE on files can delete rows of others (it is listed under through)"},
 	} {
 		kind := "many"

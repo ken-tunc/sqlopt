@@ -244,14 +244,13 @@ func TestGuarded(t *testing.T) {
 // TestTenant checks that queries about a tenant are only there after ForTenant, and
 // what they do with it.
 func TestTenant(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow")
-	}
 	in := input(File{Name: "q.sql", Queries: resultsWith(t, query.Options{Require: map[string]string{"docs": "org_id"}}, `
 -- name: Move :exec
 UPDATE docs SET title = :title WHERE id = :id AND org_id = :tenant
   -- @opt In
   AND up_id = :up;
+-- name: Remove :exec
+DELETE FROM docs WHERE org_id = :tenant AND id = :id;
 -- name: Notes :exec
 DELETE FROM notes WHERE doc_id = :id;`, nil, map[string]check.Value{"title": {Type: text}, "id": {Type: number, ID: "DocID"}, "up": {Type: number, ID: "DocID"}, "tenant": {Type: number, ID: "OrgID"}})})
 	plain, err := Generate(input())
@@ -265,6 +264,17 @@ DELETE FROM notes WHERE doc_id = :id;`, nil, map[string]check.Value{"title": {Ty
 	files, err := Generate(in)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"db.go":    "func (db *DB) ForTenant(tenant OrgID) *TenantDB {",
+		"q_sql.go": "func (q *TenantQueries) Remove(id DocID) *RemoveQuery {\n\ts := rt.New(q.db, queryRemove)\n\trt.SetTenant(s, 0, q.tenant)\n\ts.Set(1, id)\n",
+	} {
+		if !strings.Contains(string(files[name]), want) {
+			t.Errorf("no %q in %s:\n%s", want, name, files[name])
+		}
+	}
+	if testing.Short() {
+		t.Skip("the rest is slow")
 	}
 	files["use_test.go"] = []byte(`package gen
 

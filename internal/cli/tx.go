@@ -69,7 +69,7 @@ func lintTx(cfg *Config, root string, skip, from map[string]bool, imports []goIm
 			return errors.Join(append(errs, err)...)
 		}
 		for _, f := range found {
-			if at := fset.Position(f.Pos); !seen[at.Filename] {
+			if at := fset.PositionFor(f.Pos, false); !seen[at.Filename] {
 				errs = append(errs, fmt.Errorf("%s: %s", at, f.Msg))
 			}
 		}
@@ -155,7 +155,8 @@ func findTx(gen string, chooses bool, fset *token.FileSet, p *builtPackage, pkgs
 	found := append(txuse.Find(gen, files, info), txuse.Forgotten(gen, files, info)...)
 	if !chooses {
 		for _, f := range txuse.Tenants(gen, files, info) {
-			if !strings.HasSuffix(fset.Position(f.Pos).Filename, "_test.go") { // tests may
+			// Tests may. A //line comment could give any file the name of a test.
+			if !strings.HasSuffix(fset.PositionFor(f.Pos, false).Filename, "_test.go") {
 				found = append(found, f)
 			}
 		}

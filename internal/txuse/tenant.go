@@ -31,7 +31,8 @@ func (c *checker) choosesTenant(o types.Object) bool {
 	}
 	if types.IsInterface(recv.Type()) {
 		for r := range f.Signature().Results().Variables() {
-			if c.kind(r.Type(), nil) != none {
+			// In generic code, the result can be a type parameter that stands for one.
+			if _, ok := types.Unalias(r.Type()).(*types.TypeParam); ok || c.kind(r.Type(), nil) != none {
 				return true
 			}
 		}

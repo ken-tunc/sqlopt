@@ -47,6 +47,8 @@ func TestTenant(t *testing.T) {
 		{"INSERT INTO docs (title, org) SELECT 'a', :org UNION ALL SELECT d.title, d.org FROM docs d WHERE d.org = :org", "org"},
 		{"INSERT INTO docs (org, n) SELECT d.org, count(*) FROM docs d WHERE d.org = :org GROUP BY d.org", "org"},
 		{"INSERT INTO docs (org) WITH x AS (SELECT 1) SELECT :org FROM x", "org"},
+		{"INSERT INTO docs (org, title) SELECT DISTINCT :org, p.name FROM people p", "org"},
+		{"INSERT INTO docs (org, title) SELECT ALL d.org, d.title FROM docs d WHERE d.org = :org", "org"},
 		{"INSERT INTO people (org) VALUES (:org)", ""},
 		{"INSERT INTO orgs (name) VALUES (:name)", ""}, // a new tenant gets its number from the database
 		{"INSERT INTO docs (id, org) VALUES (:id, :org) ON CONFLICT (id) DO UPDATE SET title = :title WHERE docs.org = :org", "org"},
@@ -97,6 +99,13 @@ func TestOtherTenants(t *testing.T) {
 		{"INSERT INTO orgs (rowid) VALUES (:id)", "rowid is another name of orgs.id; write only that (it is listed under require)"},
 
 		{"INSERT INTO docs VALUES (1, :org)", "name the columns of docs"},
+		{"INSERT INTO docs (org) VALUES", value},
+		{"INSERT INTO docs (org) VALUES (:org),", value},
+		{"INSERT INTO docs (org) DEFAULT VALUES", value},
+		{"INSERT INTO docs (org) SELECT DISTINCT 7", value},
+		{"INSERT INTO docs (org) SELECT DISTINCT ON (d.id) 7 FROM docs d WHERE d.org = :org", value},
+		{"INSERT INTO orgs (id, id) VALUES (:org, 7)", "orgs.id is named twice"},
+		{"INSERT INTO docs (org, title, org) SELECT :org, 'x', 7", "docs.org is named twice"},
 		{"INSERT INTO docs SELECT 1, :org", "name the columns of docs"},
 		{"INSERT INTO docs (org) VALUES (7)", value},
 		{"INSERT INTO docs (org) VALUES (:org), (7)", value},
@@ -126,6 +135,10 @@ func TestOtherTenants(t *testing.T) {
 		{"INSERT INTO docs (org) SELECT :org UNION SELECT 7", value},
 		{"INSERT INTO docs (org) SELECT 7 UNION SELECT :org", value},
 		{"INSERT INTO docs (org) (SELECT 7)", value},
+		{"INSERT INTO docs (org) SELECT 7 UNION VALUES (:org)", value},
+		{"INSERT INTO docs (org) SELECT d.org + 1 FROM docs d WHERE d.org = :org", value},
+		{"WITH x AS (INSERT INTO docs (org) VALUES (7) RETURNING id) UPDATE docs SET title = 'x' WHERE org = :org", value},
+		{"WITH x AS (INSERT INTO docs (org) VALUES (7) RETURNING id) INSERT INTO docs (title) SELECT 'x' FROM x", value},
 		{"WITH x AS (INSERT INTO docs (org) VALUES (7) RETURNING id) SELECT x.id FROM x WHERE x.id = :id", value},
 	} {
 		if _, err := parseTenants(c.sql); err == nil || !strings.Contains(err.Error(), c.want) {

@@ -141,6 +141,24 @@ func (c *compiler) inserted(a *arm) (rows []boolItem, list bool) {
 	return nil, true
 }
 
+// valueAt returns item k of one row of VALUES, which is empty if there is none.
+func (c *compiler) valueAt(row boolItem, k int) span {
+	if !c.punct(row.lo, "(") { // nothing after VALUES or a comma
+		return span{}
+	}
+	items := c.splitComma(row.lo+1, c.match[row.lo])
+	if k >= len(items) {
+		return span{}
+	}
+	return items[k].span
+}
+
+// twice reports whether an INSERT names a column more than once. SQLite accepts that,
+// and takes the last value for an INTEGER PRIMARY KEY but the first for others.
+func (a *arm) twice(column string) bool {
+	return slices.Contains(a.columns[slices.Index(a.columns, column)+1:], column)
+}
+
 // tenants checks that a query is about one tenant: there is only one value for the
 // columns listed under require, and what is written to them is that value too.
 func (c *compiler) tenants(l listed) error {
@@ -169,14 +187,16 @@ func (c *compiler) tenants(l listed) error {
 		if k < 0 {
 			continue // the default of the column, such as the number of a new tenant
 		}
+		if a.twice(col) {
+			return c.fail(a.lo, "%s.%s is named twice; write it once (it is listed under require)", table, col)
+		}
 		rows, list := c.inserted(a)
 		fine := true
 		if list {
 			fine = c.tenantItem(l, a, k)
 		}
 		for _, row := range rows {
-			items := c.splitComma(row.lo+1, c.match[row.lo])
-			fine = fine && k < len(items) && c.tenantValue(items[k].span)
+			fine = fine && c.tenantValue(c.valueAt(row, k))
 		}
 		if !fine {
 			return c.fail(a.lo, "%s.%s must be a :param, which is the tenant (it is listed under require)", table, col)
@@ -203,6 +223,9 @@ func (c *compiler) tenantItem(l listed, a *arm, k int) bool {
 		return false // d.* is any number of columns
 	}
 	s := items[k].span
+	if c.word(s.lo, "distinct") || c.word(s.lo, "all") {
+		s.lo++
+	}
 	if c.word(s.hi-2, "as") {
 		s.hi -= 2
 	}
@@ -264,6 +287,9 @@ func (c *compiler) children(l listed) error {
 				return c.fail(a.lo, "%s is another name of %s.%s; write only that (it is listed under through)", name, table, link.Column)
 			}
 		}
+		if a.twice(link.Column) {
+			return c.fail(a.lo, "%s.%s is named twice; write it once (it is listed under through)", table, link.Column)
+		}
 		// Not identity: a common table expression can have the name of the target.
 		parent, ref, _ := strings.Cut(link.Key, ".")
 		key := schema.Key(strings.ToLower(parent), ref)
@@ -280,8 +306,7 @@ func (c *compiler) children(l listed) error {
 			}
 		default:
 			for _, row := range rows {
-				items := c.splitComma(row.lo+1, c.match[row.lo])
-				if k >= len(items) || c.subquery(l, items[k].lo, items[k].hi, key) == nil {
+				if s := c.valueAt(row, k); c.subquery(l, s.lo, s.hi, key) == nil {
 					fine = false
 				} else if !link.Refuses {
 					return c.fail(row.lo, "without a parent, %s.%s would be NULL or a new number and no error; use INSERT INTO %s (...) SELECT p.%s, ... FROM %s p WHERE ... (it is listed under through)", table, link.Column, table, link.Ref, link.Parent)

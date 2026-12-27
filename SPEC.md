@@ -330,6 +330,9 @@ Not detected:
 - a wrong ID inside a directory under `tenant_from`. Keep these small, and review them;
 - a function there that takes an ID from anywhere and returns a `TenantDB`. It gives everyone
   what the setting is meant to prevent;
+- files that do not belong to the build on this platform, for example because of a build tag. `lint`
+  names those that import the generated package, but does not fail. Set the tags in `GOFLAGS`, as
+  for [transactions](#transactions);
 - reflection.
 
 The tenant is not bound where sqlopt does not know it: a column with the tenant in a table
