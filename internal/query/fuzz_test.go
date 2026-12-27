@@ -36,6 +36,7 @@ func FuzzParse(f *testing.F) {
 				q.ResultTypes(2)
 				q.MayBeNull("t", anyColumn)
 				q.Aggregates(testAggregates, anyColumn)
+				q.Connected(someColumns)
 			}
 		}
 		q, err := parse(src)
@@ -51,6 +52,7 @@ func FuzzParse(f *testing.F) {
 		q.ResultTypes(2)
 		q.MayBeNull("t", anyColumn)
 		q.Aggregates(testAggregates, anyColumn)
+		q.Connected(someColumns)
 		sorts := false
 		all := make([]bool, len(q.Frags))
 		for i, f := range q.Frags {
@@ -78,6 +80,10 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func someColumns(table string) []string {
+	return map[string][]string{"t": {"a", "id"}, "u": {"b", "id"}}[table]
 }
 
 // tokens returns the statement in a form that ignores blanks and the case of

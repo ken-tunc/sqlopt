@@ -45,6 +45,11 @@ If all filters of a query are optional and none is chosen, the query is an error
 a forgotten filter would show every row. `Everything` says that every row is meant.
 [SPEC.md](SPEC.md#forgotten-filters) says what counts as a filter.
 
+A table that no condition connects with the others is an error too. SQL accepts
+`EXISTS (SELECT 1 FROM shares s WHERE s.user_id = :viewer_id)` without
+`s.document_id = d.id`, and then everyone with one share sees every document.
+[SPEC.md](SPEC.md#tables-that-nothing-connects) says how to ask for every pair of rows.
+
 A transaction takes options, such as the isolation level:
 
 ```go
