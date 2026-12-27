@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // Kind is the kind of a template node.
@@ -83,7 +84,7 @@ type State struct {
 	err   error
 }
 
-// Execer is satisfied by *sql.DB and *sql.Tx.
+// Execer is satisfied by *sql.DB, *sql.Tx and transaction.
 type Execer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -310,7 +311,12 @@ func (r *renderer) sortKey(list *Node, p Pick) {
 
 // All runs the query and scans every row.
 func All[T any](ctx context.Context, s *State, dest func(*T) []any) ([]T, error) {
-	return query(ctx, s, dest, 0)
+	var rows []T
+	err := s.run(func() (err error) {
+		rows, err = query(ctx, s, dest, 0)
+		return err
+	})
+	return rows, err
 }
 
 // ErrTooManyRows is returned by One when the query matches several rows.
@@ -319,14 +325,19 @@ var ErrTooManyRows = errors.New("sqlopt: query returned more than one row")
 // One runs the query and requires exactly one row.
 func One[T any](ctx context.Context, s *State, dest func(*T) []any) (T, error) {
 	var zero T
-	rows, err := query(ctx, s, dest, 2)
-	switch {
-	case err != nil:
+	var rows []T
+	err := s.run(func() (err error) {
+		if rows, err = query(ctx, s, dest, 2); len(rows) > 1 {
+			return fmt.Errorf("%s: %w", s.q.Name, ErrTooManyRows)
+		}
+		return err
+	})
+	if err != nil {
 		return zero, err
-	case len(rows) == 0:
+	}
+	if len(rows) == 0 {
+		// Not a failure for the transaction: "insert it if it is not there" is common.
 		return zero, fmt.Errorf("%s: %w", s.q.Name, sql.ErrNoRows)
-	case len(rows) > 1:
-		return zero, fmt.Errorf("%s: %w", s.q.Name, ErrTooManyRows)
 	}
 	return rows[0], nil
 }
@@ -360,15 +371,68 @@ func query[T any](ctx context.Context, s *State, dest func(*T) []any, limit int)
 
 // Exec runs the statement and returns the number of affected rows.
 func Exec(ctx context.Context, s *State) (int64, error) {
-	text, args, err := s.SQL()
+	var n int64
+	err := s.run(func() error {
+		text, args, err := s.SQL()
+		if err != nil {
+			return err
+		}
+		res, err := s.db.ExecContext(ctx, text, args...)
+		if err != nil {
+			return fmt.Errorf("%s: %w", s.q.Name, err)
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
+}
+
+// transaction runs one query at a time, and none after one has failed, since
+// nothing can be committed any more. PostgreSQL does the same.
+type transaction struct {
+	*sql.Tx
+	mu  sync.Mutex
+	err error // of the query that failed
+}
+
+// InTx runs fn in a transaction. It commits if fn returns nil and no query of the
+// transaction has failed, and rolls back otherwise.
+func InTx(ctx context.Context, db *sql.DB, options *sql.TxOptions, fn func(Execer) error) error {
+	tx, err := db.BeginTx(ctx, options)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	res, err := s.db.ExecContext(ctx, text, args...)
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", s.q.Name, err)
+	defer tx.Rollback()
+	t := &transaction{Tx: tx}
+	if err := fn(t); err != nil {
+		return err
 	}
-	return res.RowsAffected()
+	t.mu.Lock() // a goroutine that fn started can still be running a query
+	defer t.mu.Unlock()
+	if t.err != nil {
+		return t.err
+	}
+	return tx.Commit()
+}
+
+// run calls do, which runs the query, and keeps its error for the transaction if
+// there is one.
+func (s *State) run(do func() error) error {
+	var t *transaction
+	if s != nil {
+		t, _ = s.db.(*transaction)
+	}
+	if t == nil {
+		return do()
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.err != nil {
+		return fmt.Errorf("%s: did not run, because the transaction has failed: %w", s.q.Name, t.err)
+	}
+	t.err = fmt.Errorf("%s: panicked", s.q.Name) // unless do returns
+	t.err = do()
+	return t.err
 }
 
 // TxOptions combines the options of one transaction; known says what each means.

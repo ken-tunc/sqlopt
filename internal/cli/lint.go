@@ -30,7 +30,8 @@ type goImport struct {
 }
 
 // lint rejects imports with which hand-written Go could run SQL, reading files
-// whatever their build tags are, and queries that miss their transaction.
+// whatever their build tags are, and queries that miss their transaction or
+// never run.
 func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 	root, module, err := findModule(cfg.dir)
 	if err != nil {

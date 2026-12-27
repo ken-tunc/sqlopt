@@ -31,8 +31,8 @@ type builtPackage struct {
 	Imports    []string
 }
 
-// lintTx finds queries that run outside a transaction by mistake. It needs
-// types, so the code must compile, and sees only the files of this platform and
+// lintTx finds queries that run outside a transaction by mistake, that never run,
+// or whose errors are ignored. It needs types, so the code must compile, and sees only the files of this platform and
 // its build tags. It names the others on stdout if they could matter.
 func lintTx(cfg *Config, root string, skip map[string]bool, imports []goImport, stdout io.Writer) error {
 	unread := map[string]bool{}
@@ -80,7 +80,7 @@ func lintTx(cfg *Config, root string, skip map[string]bool, imports []goImport, 
 	for _, im := range imports { // in the order of the files
 		if unread[im.at.Filename] {
 			delete(unread, im.at.Filename)
-			fmt.Fprintf(stdout, "%s: NOT checked for queries outside their transaction: not part of this build\n", im.at.Filename)
+			fmt.Fprintf(stdout, "%s: NOT checked for wrong uses of queries: not part of this build\n", im.at.Filename)
 		}
 	}
 	return errors.Join(errs...)
@@ -144,13 +144,16 @@ func findTx(gen string, fset *token.FileSet, p *builtPackage, pkgs []*builtPacka
 	conf := types.Config{Importer: imp}
 	info := &types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	if _, err := conf.Check(plain(p.ImportPath), fset, files, info); err != nil {
 		return nil, nil, fmt.Errorf("reading the types of %s: %w", p.ImportPath, err)
 	}
-	return txuse.Find(gen, files, info), names, nil
+	found := append(txuse.Find(gen, files, info), txuse.Forgotten(gen, files, info)...)
+	slices.SortStableFunc(found, func(a, b txuse.Finding) int { return int(a.Pos - b.Pos) })
+	return found, names, nil
 }
 
 // plain removes the name of the test from "a [a.test]".

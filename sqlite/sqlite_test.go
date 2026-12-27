@@ -525,3 +525,10 @@ func TestJSONTypes(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// TestTransactions includes an error after which SQLite has ended the transaction
+// by itself.
+func TestTransactions(t *testing.T) {
+	kept, _, _ := pools(t, "")
+	property.Transactions(t, kept, Dialect{}.Placeholder(), "INSERT OR ROLLBACK INTO numbers (n) VALUES (:n)")
+}

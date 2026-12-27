@@ -491,8 +491,20 @@ detected.
 ## Transactions
 
 `db.Tx(ctx, fn, options...)` commits if `fn` returns nil and rolls back otherwise. Without
-options the defaults of the database apply. An option is a generated constant, and only what
-the database supports is generated:
+options the defaults of the database apply.
+
+If a query in `fn` has failed, `db.Tx` never commits. When `fn` returns nil nevertheless, the
+result of `db.Tx` is the error of that query.
+
+- Every error counts, also one that the database does not see, such as a value that cannot be
+  read, or a query without any of its filters. Only `gen.ErrNoRows` does not: looking for a
+  row and adding it if there is none is common.
+- Later queries of the transaction do not run. Their error contains the first one.
+- So an expected failure, such as a duplicate key, cannot be handled inside the transaction.
+  Write `INSERT ... ON CONFLICT DO NOTHING` instead.
+- The queries of a transaction run one at a time, also if several goroutines start them.
+
+An option is a generated constant, and only what the database supports is generated:
 
 | PostgreSQL | |
 |---|---|
@@ -548,6 +560,33 @@ newer than the one that sqlopt was built with. `lint` sees only the files that b
 the build on this platform, and names each other file that imports the generated package.
 Set build tags in `GOFLAGS`, for example `GOFLAGS=-tags=integration`, to read files that
 need them. Directories in `allow_dirs` are exempt here as well.
+
+## Forgotten calls
+
+`db.DeleteOrg(1)` compiles, but only `.Exec(ctx)` runs it. In code outside the generated
+package, `lint` rejects
+
+- a query that never runs: neither `All`, `One` nor `Exec` is used on what the generated
+  method returns, nor on a variable that holds it, and it goes nowhere else. Selecting
+  fragments, sort keys, comparing with nil and assigning to `_` do not count;
+- a call of `All`, `One`, `Exec`, `db.Tx`, `db.Check` or `gen.Open` that is a statement of its
+  own, also after `go` and `defer`: nobody sees its error.
+
+`_, _ = db.DeleteOrg(1).Exec(ctx)` is accepted: a reviewer can see that the error is ignored.
+So is `defer db.Close()`.
+
+Not detected:
+
+- a query that goes into a field, a package variable, an interface or a function, or is
+  returned, and does not run there;
+- a query that runs only on some paths, or that a variable loses to another query:
+  `q := db.DeleteOrg(1); q = db.DeleteOrg(2)`, followed by one `q.Exec(ctx)`;
+- a query from a function or an interface of your own whose result is not used;
+- an error that is assigned and then ignored in another way, for example only logged;
+- an UPDATE or DELETE that changes no row. `Exec` returns the number of rows.
+
+As for transactions, `lint` reads only what belongs to the build, and there is no way to turn
+the rule off for one place.
 
 ## Properties
 
@@ -637,6 +676,9 @@ What to know about the theorems on whole queries:
 - Random calls, transactions and changes of the schema run on two SQLite databases, one with
   kept statements and one with a new connection for each call. The results must be equal,
   and no kept statement may hold a lock.
+- Random transactions run on every database, with queries that fail in different ways and
+  callbacks that ignore it. Their rows must be there exactly if nothing has failed.
+- Random functions run, and the queries that did not run must be those that `lint` reports.
 - Random callbacks run, and what their queries ran on is compared with what `lint`
   reports.
 - Random times are stored in SQLite and compared and sorted by SQL and by Go, with the same

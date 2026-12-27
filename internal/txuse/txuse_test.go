@@ -42,19 +42,25 @@ type Execer struct{ Name string }
 type Queries struct{ db rt.Execer }
 type DB struct{ Queries; pool int }
 type Tx struct{ Queries }
-type GetQuery struct{ s *rt.State; Sort struct{ ID GetSortKey } }
+type GetQuery struct{ s *rt.State; id DocID; Sort struct{ ID GetSortKey } }
+type GetFolder struct{ s *rt.State }
 type GetSortKey struct{ s *rt.State; frag int }
 
-func (q *Queries) Get(id DocID) *GetQuery { return &GetQuery{s: rt.New(q.db)} }
-func (q *GetQuery) One() (Doc, error) { Log = append(Log, q.s.Run()); return Doc{}, nil }
+func (q *Queries) Get(id DocID) *GetQuery { return &GetQuery{s: rt.New(q.db), id: id} }
+func (q *GetQuery) One() (Doc, error) { Ran = append(Ran, q.id); Log = append(Log, q.s.Run()); return Doc{}, nil }
+func (q *GetQuery) Title(string) {}
+func (q *GetQuery) Folder(int) *GetFolder { return &GetFolder{q.s} }
+func (f *GetFolder) Since(int) {}
 func (k GetSortKey) Asc() GetSortKey { return k }
 func (db *DB) Close() error { return nil }
+func (db *DB) Check() error { return nil }
 type TxOption string
 const ReadOnly TxOption = "ReadOnly"
 func (db *DB) Tx(fn func(*Tx) error, options ...TxOption) error { return fn(&Tx{Queries{conn("tx")}}) }
 func Open() *DB { return &DB{Queries{conn("db")}, 0} }
 
 var Log []string
+var Ran []DocID
 
 type conn string
 
@@ -73,7 +79,9 @@ func (m importMap) Import(path string) (*types.Package, error) {
 }
 
 // find reads a package and returns "line: message" for every finding.
-func find(t *testing.T, src string) []string {
+func find(t *testing.T, src string) []string { return findWith(t, Find, src) }
+
+func findWith(t *testing.T, find func(string, []*ast.File, *types.Info) []Finding, src string) []string {
 	t.Helper()
 	fset, pkgs := token.NewFileSet(), importMap{}
 	var found []string
@@ -89,6 +97,7 @@ func find(t *testing.T, src string) []string {
 		}
 		info := &types.Info{
 			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
 			Uses:       map[*ast.Ident]types.Object{},
 			Selections: map[*ast.SelectorExpr]*types.Selection{},
 		}
@@ -98,7 +107,7 @@ func find(t *testing.T, src string) []string {
 			t.Fatalf("%v\n%s", err, p[1])
 		}
 		found = nil
-		for _, f := range Find(gen, []*ast.File{f}, info) {
+		for _, f := range find(gen, []*ast.File{f}, info) {
 			found = append(found, fmt.Sprintf("%d: %s", fset.Position(f.Pos).Line, f.Msg))
 		}
 	}
@@ -450,23 +459,7 @@ func main() {
 	}
 	src += "}\n"
 
-	dir := t.TempDir()
-	for name, text := range map[string]string{"go.mod": "module example.com/app\n\ngo 1.27\n", "main.go": src, "gen/gen.go": genSource, "gen/internal/rt/rt.go": rtSource} {
-		p := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	ran := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	ran := strings.Split(strings.TrimSuffix(goRun(t, src), "\n"), "\n")
 	if len(ran) != cases {
 		t.Fatal(len(ran), "results")
 	}
@@ -490,4 +483,26 @@ func main() {
 	if wrong < cases/50 || wrong > cases/2 {
 		t.Errorf("%d of %d cases used the database", wrong, cases)
 	}
+}
+
+// goRun runs a program that uses the generated package, and returns what it prints.
+func goRun(t *testing.T, src string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range map[string]string{"go.mod": "module example.com/app\n\ngo 1.27\n", "main.go": src, "gen/gen.go": genSource, "gen/internal/rt/rt.go": rtSource} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "run", ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return string(out)
 }

@@ -70,3 +70,5 @@ query/connect.go connected: r.pos >= a.hi => > # a.hi is a parenthesis or the en
 query/connect.go listed: continue => break # only a list without items has an empty one
 query/connect.go syntax: c.word(i-1, "not") && c.word(i-2, "is") => right only # only NOT and DISTINCT can follow IS there
 query/connect.go groups: literal 0 + 1 # what hangs together does in every list
+txuse/forgotten.go runs: v == nil || slices.Contains(seen, v) => right only # nothing is ever recorded for nil, so it does not run either
+txuse/forgotten.go runner: !ok || c.generated(p.Elem()) == "" => left only # generated functions return pointers to generated types only

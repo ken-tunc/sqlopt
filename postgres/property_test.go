@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"database/sql"
 	"fmt"
+	"net/url"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -66,4 +68,19 @@ func open(t *testing.T, ddl string) *session {
 		}
 	})
 	return s.(*session)
+}
+
+func TestTransactions(t *testing.T) {
+	u, err := url.Parse(dsn(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + open(t, "CREATE TABLE unused (id int)").name
+	driver, _, _ := Dialect{}.Driver()
+	db, err := sql.Open(driver, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() }) // before the database is dropped
+	property.Transactions(t, db, Dialect{}.Placeholder())
 }
