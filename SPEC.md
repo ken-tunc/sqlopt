@@ -205,6 +205,38 @@ packages. Code that starts `psql`, speaks the network protocol of the database, 
 opens an SQLite file with a library that does not use `database/sql` is not
 detected.
 
+## Transactions
+
+`DB` and `Tx` have the same query methods, so `db.UpdateDoc(...)` compiles inside the
+callback of `db.Tx`, but runs outside the transaction. `lint` reads every function
+with a parameter of type `*Tx`: callbacks, however they reach `db.Tx`, and named
+functions and methods. In them it rejects
+
+- any use of a `DB`, also as a field, embedded in another type, or for a nested
+  `db.Tx`;
+- `*Queries`, queries that have not run yet, and other transactions, unless they are
+  made inside the function. The result of a call counts as made inside if the call
+  uses a variable of the function that can hold a transaction.
+
+`tx`, and passing `&tx.Queries` to a shared function, are accepted. There is no way to
+turn the rule off for one place. What must survive a rollback, such as an audit record,
+is best written before or after the transaction, outside the callback.
+
+Not detected:
+
+- a function without a `*Tx` parameter that uses a `DB` itself: `s.load(ctx)` inside a
+  callback is accepted, although `load` may use `s.db`;
+- calls through an interface or a function value from outside that hide the `DB` and
+  return only results;
+- `*Queries` in a struct from outside that is copied to a variable first:
+  `r := s.repo; r.GetDoc(...)`. A `DB` is found there too.
+
+This check needs types. The module and its tests must compile, with a Go version no
+newer than the one that sqlopt was built with. `lint` sees only the files that belong to
+the build on this platform, and names each other file that imports the generated package.
+Set build tags in `GOFLAGS`, for example `GOFLAGS=-tags=integration`, to read files that
+need them. Directories in `allow_dirs` are exempt here as well.
+
 ## Properties
 
 `Spec.x` is a theorem in [proofs/Spec.lean](proofs/Spec.lean), about one condition, and
@@ -274,6 +306,8 @@ What to know about the theorems on whole queries:
   pointer is never NULL.
 - Random values of every supported type go through the real driver and back.
   Preparing a statement does not prove that the driver can encode its values.
+- Random callbacks run, and what their queries ran on is compared with what `lint`
+  reports.
 - Go code that must not compile is compiled, and has to fail for the right reason.
 - `make fuzz` feeds arbitrary text: no crash, no endless loop, no lost token.
 - `make mutate` breaks the code in one place at a time. The tests must notice

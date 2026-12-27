@@ -63,7 +63,7 @@ complete projects.
 | `require` | table and column: every query that uses the table must compare the column with a value |
 | `types` | Go types for keys that have no foreign key |
 | `sampled` | queries with too many combinations to check them all |
-| `allow_dirs`, `allow_imports` | exceptions from the import check |
+| `allow_dirs`, `allow_imports` | exceptions from `lint`, which looks for code that bypasses sqlopt or its own transaction |
 
 ```sh
 export SQLOPT_DSN=postgres://user:password@localhost/postgres
