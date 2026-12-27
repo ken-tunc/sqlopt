@@ -12,6 +12,7 @@ import (
 
 	"github.com/ken-tunc/sqlopt/internal/check"
 	"github.com/ken-tunc/sqlopt/internal/query"
+	"github.com/ken-tunc/sqlopt/internal/rt"
 	"github.com/ken-tunc/sqlopt/internal/schema"
 )
 
@@ -77,7 +78,10 @@ func results(t *testing.T, sql string, cols map[string][]schema.Column, types ma
 }
 
 func input(files ...File) Input {
-	return Input{Package: "gen", Import: "example.com/app/gen", Driver: "pgx", DriverPkg: "embed", Placeholder: "$", Catalog: catalog(), IDs: ids, Files: files}
+	return Input{Package: "gen", Import: "example.com/app/gen", Driver: "pgx", DriverPkg: "embed", Placeholder: "$", Catalog: catalog(), IDs: ids, Files: files, TxOptions: []check.TxOption{
+		{Name: "ReadOnly", Value: "ReadOnly: true", Doc: "ReadOnly is one\nof two."},
+		{Name: "Serializable", Value: "Isolation: sql.LevelSerializable", Doc: "Serializable is the other."},
+	}}
 }
 
 const queries = `
@@ -183,6 +187,25 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+// TestReuse checks what changes if the driver does not keep statements.
+func TestReuse(t *testing.T) {
+	in := input()
+	plain, err1 := Generate(in)
+	in.Reuse = true
+	reuse, err2 := Generate(in)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	const name = "internal/rt/reuse.go"
+	if plain[name] != nil || string(reuse[name]) != Header+string(rt.ReuseSource) {
+		t.Errorf("%s is not copied exactly when it is needed", name)
+	}
+	want := strings.Replace(string(plain["db.go"]), `sql.Open("pgx", dsn)`, `rt.Open("pgx", dsn)`, 1)
+	if got := string(reuse["db.go"]); got != want || got == string(plain["db.go"]) {
+		t.Errorf("db.go does not open the database with rt.Open:\n%s", got)
+	}
+}
+
 // TestCompiles builds the same code. What it does is tested with a real
 // database in the module of that database.
 func TestCompiles(t *testing.T) {
@@ -269,6 +292,9 @@ func TestErrors(t *testing.T) {
 		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "db" }, ""},
 		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "Queries" }, ""},
 		{"own name", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "DB" }, "DB is needed by sqlopt itself and by the table DB"},
+		{"option type", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "tx_options" }, "TxOption is needed by sqlopt itself and by the table tx_options"},
+		{"option", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "serializable" }, "Serializable is needed by sqlopt itself and by the table serializable"},
+		{"option of another database", "", nil, func(in *Input) { in.Catalog.Tables[1].Name = "exclusive" }, ""},
 		{"enum value", "", nil, func(in *Input) { in.Catalog.Enums[0].Values = []string{"a b", "a_b"} }, "MoodAB is needed by the enum mood and by the enum mood"},
 		{"enum name", "", nil, func(in *Input) { in.Catalog.Enums[0].Name = "Tx" }, "Tx is needed by sqlopt itself and by the enum Tx"},
 		{"ID type", "", nil, func(in *Input) { in.IDs = schema.IDs{"docs.id": "Mood"} }, "Mood is needed by the key docs.id and by the enum mood"},

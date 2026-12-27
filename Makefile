@@ -56,6 +56,7 @@ LITE = cd sqlite && go run ./cmd/sqlopt-sqlite
 
 sqlite:
 	cd sqlite && go vet ./... && go test ./...
+	cd sqlite && go test -race -run TestConcurrentReuse .
 	$(LITE) check internal/roundtrip/sqlopt.json
 	$(LITE) check ../examples/sqlite/sqlopt.json
 	cd examples/sqlite && go vet ./... && go test ./...

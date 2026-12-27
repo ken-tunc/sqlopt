@@ -189,6 +189,14 @@ accepts more than other databases.
 - Declare text keys as TEXT. In a VARCHAR or CHAR column the driver turns text that
   looks like an RFC 3339 time into a time, and reading it into the Go type of the
   key is an error.
+- The generated code keeps prepared statements, because the driver compiles the text of
+  every call again. Each connection keeps the 100 texts it used last, also those from
+  transactions, which takes 1 to 2 MB in SQLite if all are in use. They are closed with
+  the connection. This needs version 0.38.1 of the driver or later; with an older one,
+  `Open` is an error.
+- After the schema has changed, SQLite compiles a kept statement again by itself. If
+  `SELECT *` has more or fewer columns than before, the query is an error. `db.Check` always
+  compiles.
 
 ## Imports
 
@@ -206,6 +214,35 @@ opens an SQLite file with a library that does not use `database/sql` is not
 detected.
 
 ## Transactions
+
+`db.Tx(ctx, fn, options...)` commits if `fn` returns nil and rolls back otherwise. Without
+options the defaults of the database apply. An option is a generated constant, and only what
+the database supports is generated:
+
+| PostgreSQL | |
+|---|---|
+| `gen.ReadOnly` | changing rows is an error |
+| `gen.ReadCommitted` | every query sees what was committed before it started |
+| `gen.RepeatableRead` | all queries see the same state |
+| `gen.Serializable` | the result is that of running the transactions one after the other, if all of them use it |
+
+| SQLite | |
+|---|---|
+| `gen.ReadOnly` | every write is an error; alone, it never takes the lock for writing |
+| `gen.Immediate` | takes the lock for writing at the start; the default, unless the DSN sets `_txlock` |
+| `gen.Exclusive` | also keeps others from reading, except in WAL mode |
+
+- `ReadOnly` can be combined with one of the others. Two different others, or a text that is
+  no option, are an error before the transaction starts.
+- The names for SQLite are its own. Its transactions are always serializable; what can be
+  chosen is when they lock the database.
+- There is no `READ UNCOMMITTED`: PostgreSQL accepts it, but runs `READ COMMITTED`.
+- With `RepeatableRead` and `Serializable`, a query or the commit can fail with SQLSTATE 40001,
+  because of what another transaction did. sqlopt does not run `fn` again by itself, since `fn`
+  may do more than run queries. To recognise the error without importing the driver, use
+  `errors.As` with an `interface{ SQLState() string }`.
+- `ReadOnly` on PostgreSQL still allows what PostgreSQL allows in a `READ ONLY` transaction, such
+  as writing to temporary tables and taking advisory locks.
 
 `DB` and `Tx` have the same query methods, so `db.UpdateDoc(...)` compiles inside the
 callback of `db.Tx`, but runs outside the transaction. `lint` reads every function
@@ -306,6 +343,11 @@ What to know about the theorems on whole queries:
   pointer is never NULL.
 - Random values of every supported type go through the real driver and back.
   Preparing a statement does not prove that the driver can encode its values.
+- Two transactions run against each other for every option, on databases with different
+  defaults: what one sees of the other, which writes fail, and which locks are held.
+- Random calls, transactions and changes of the schema run on two SQLite databases, one with
+  kept statements and one with a new connection for each call. The results must be equal,
+  and no kept statement may hold a lock.
 - Random callbacks run, and what their queries ran on is compared with what `lint`
   reports.
 - Go code that must not compile is compiled, and has to fail for the right reason.
