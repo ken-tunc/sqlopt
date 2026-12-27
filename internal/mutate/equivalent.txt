@@ -46,4 +46,5 @@ txuse/txuse.go usesLocal: c.lo <= v.Pos() => < # a function does not start with 
 txuse/txuse.go usesLocal: v.Pos() < c.hi => <= # a function ends with a brace, which separates it from the next variable
 rt/reuse.go Close: other.used < oldest.used => <= # no two statements have the same clock
 query/facts.go column: lo >= a.conflicts[0].lo => > # the first token is the word CONFLICT, not a column
+cli/json.go findTypes: remove pkgs[t.Import] = p # reading a package again only takes longer
 cli/tx.go findTx: continue => break # the main function of a test is the only file of its package

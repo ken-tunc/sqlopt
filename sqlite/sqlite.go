@@ -222,7 +222,8 @@ var length = regexp.MustCompile(`\s*\([\d\s,]*\)$`)
 
 // TypeNamed implements check.Untyped.
 func (s *session) TypeNamed(name string) schema.Type {
-	return schema.Type{DB: name, Go: goTypes[length.ReplaceAllString(strings.ToLower(name), "")]}
+	// The JSON functions of SQLite work on text.
+	return schema.Type{DB: name, Go: goTypes[length.ReplaceAllString(strings.ToLower(name), "")], JSON: strings.EqualFold(name, "text")}
 }
 
 // rows runs a query for its text columns. Names keep their case: SQLite ignores

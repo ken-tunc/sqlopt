@@ -4,6 +4,7 @@ package gen
 
 import (
 	"context"
+	"github.com/ken-tunc/sqlopt/internal/testdoc"
 	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/internal/rt"
 	"time"
 )
@@ -529,4 +530,289 @@ func (q *AddOptionalListQuery) One(ctx context.Context) (OptionalList, error) {
 	return rt.One(ctx, q.s, func(r *OptionalList) []any {
 		return []any{&r.ID, rt.ScanArray(&r.AInt2), rt.ScanArray(&r.AInt4), rt.ScanArray(&r.AInt8), rt.ScanArray(&r.AFloat4), rt.ScanArray(&r.AFloat8), rt.ScanArray(&r.ABool), rt.ScanArray(&r.AText), rt.ScanArray(&r.AVarchar), rt.ScanArray(&r.AChar), rt.ScanArray(&r.ACitext), rt.ScanArray(&r.AName), rt.ScanArray(&r.ANumeric), rt.ScanArray(&r.AUUID), rt.ScanArray(&r.AMood), rt.ScanArray(&r.ASmall)}
 	})
+}
+
+var queryAddDocument = &rt.Query{
+	Name:        "AddDocument",
+	Placeholder: "$",
+	Params:      []string{"id", "a_json", "a_jsonb", "other_json", "other_jsonb", "plain"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO documents (id, a_json, a_jsonb, other_json, other_jsonb, plain)\nVALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 5},
+		{Kind: rt.Text, Text: ")\nRETURNING *"},
+	},
+}
+
+// AddDocumentQuery is a AddDocument query that has not run yet.
+type AddDocumentQuery struct {
+	s *rt.State
+}
+
+// AddDocument starts the query at all.sql:64.
+func (q *Queries) AddDocument(id DocumentID, ajson testdoc.Doc, aJsonb testdoc.Doc, otherJSON *testdoc.Doc, otherJsonb *testdoc.Doc, plain []byte) *AddDocumentQuery {
+	s := rt.New(q.db, queryAddDocument)
+	s.Set(0, id)
+	rt.SetJSON(s, 1, ajson)
+	rt.SetJSON(s, 2, aJsonb)
+	rt.SetNullJSON(s, 3, otherJSON)
+	rt.SetNullJSON(s, 4, otherJsonb)
+	s.Set(5, plain)
+	h := &AddDocumentQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddDocumentQuery) One(ctx context.Context) (Document, error) {
+	return rt.One(ctx, q.s, func(r *Document) []any {
+		return []any{&r.ID, rt.ScanJSON(&r.AJSON), rt.ScanJSON(&r.AJsonb), rt.ScanNullJSON(&r.OtherJSON), rt.ScanNullJSON(&r.OtherJsonb), &r.Plain}
+	})
+}
+
+var queryPutDocument = &rt.Query{
+	Name:        "PutDocument",
+	Placeholder: "$",
+	Params:      []string{"id", "document", "document2", "other"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO documents (id, a_json, a_jsonb) VALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ":: text:: jsonb)\nON CONFLICT (id) DO UPDATE SET other_json = "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ", other_jsonb = excluded.a_jsonb\nRETURNING id, a_json AS renamed, other_json, other_jsonb"},
+	},
+}
+
+// PutDocumentRow is a result row of PutDocument.
+type PutDocumentRow struct {
+	ID         DocumentID
+	Renamed    testdoc.Doc
+	OtherJSON  *testdoc.Doc
+	OtherJsonb *testdoc.Doc
+}
+
+// PutDocumentQuery is a PutDocument query that has not run yet.
+type PutDocumentQuery struct {
+	s *rt.State
+}
+
+// PutDocument starts the query at all.sql:69.
+func (q *Queries) PutDocument(id DocumentID, document testdoc.Doc, document2 testdoc.Doc, other *testdoc.Doc) *PutDocumentQuery {
+	s := rt.New(q.db, queryPutDocument)
+	s.Set(0, id)
+	rt.SetJSON(s, 1, document)
+	rt.SetJSON(s, 2, document2)
+	rt.SetNullJSON(s, 3, other)
+	h := &PutDocumentQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *PutDocumentQuery) One(ctx context.Context) (PutDocumentRow, error) {
+	return rt.One(ctx, q.s, func(r *PutDocumentRow) []any {
+		return []any{&r.ID, rt.ScanJSON(&r.Renamed), rt.ScanNullJSON(&r.OtherJSON), rt.ScanNullJSON(&r.OtherJsonb)}
+	})
+}
+
+var queryChangeDocument = &rt.Query{
+	Name:        "ChangeDocument",
+	Placeholder: "$",
+	Params:      []string{"document", "other", "id"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "Always"},
+		{Name: "Maybe"},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nUPDATE documents "},
+		{Kind: rt.List, Prefix: "SET ", Sep: ", ", Needed: true, Nodes: []rt.Node{
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "a_jsonb = "},
+				{Kind: rt.Param, Param: 0},
+			}},
+			{Kind: rt.Item, Frag: 2, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "other_jsonb = "},
+				{Kind: rt.Param, Param: 1},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\nWHERE id = "},
+		{Kind: rt.Param, Param: 2},
+	},
+}
+
+// ChangeDocumentQuery is a ChangeDocument query that has not run yet.
+type ChangeDocumentQuery struct {
+	s *rt.State
+}
+
+// ChangeDocument starts the query at all.sql:74.
+func (q *Queries) ChangeDocument(id DocumentID) *ChangeDocumentQuery {
+	s := rt.New(q.db, queryChangeDocument)
+	s.Set(2, id)
+	h := &ChangeDocumentQuery{s: s}
+	return h
+}
+
+// Always selects the fragment at all.sql:76.
+func (q *ChangeDocumentQuery) Always(document testdoc.Doc) {
+	s := q.s
+	s.Select(1)
+	rt.SetJSON(s, 0, document)
+}
+
+// Maybe selects the fragment at all.sql:78.
+func (q *ChangeDocumentQuery) Maybe(other *testdoc.Doc) {
+	s := q.s
+	s.Select(2)
+	rt.SetNullJSON(s, 1, other)
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *ChangeDocumentQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
+
+var queryFindDocument = &rt.Query{
+	Name:        "FindDocument",
+	Placeholder: "$",
+	Params:      []string{"document", "part"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "Part"},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT d.id, d.a_jsonb, o.a_json, o.plain FROM documents d LEFT JOIN documents o ON o.id = d.id + 1\n"},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "d.a_jsonb = "},
+				{Kind: rt.Param, Param: 0},
+			}},
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "d.a_jsonb @> "},
+				{Kind: rt.Param, Param: 1},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\nORDER BY d.id"},
+	},
+}
+
+// FindDocumentRow is a result row of FindDocument.
+type FindDocumentRow struct {
+	ID     *DocumentID
+	AJsonb *testdoc.Doc
+	AJSON  *testdoc.Doc
+	Plain  []byte
+}
+
+// FindDocumentQuery is a FindDocument query that has not run yet.
+type FindDocumentQuery struct {
+	s *rt.State
+}
+
+// FindDocument starts the query at all.sql:82.
+func (q *Queries) FindDocument(document []byte) *FindDocumentQuery {
+	s := rt.New(q.db, queryFindDocument)
+	s.Set(0, rt.Bytes(document))
+	h := &FindDocumentQuery{s: s}
+	return h
+}
+
+// Part selects the fragment at all.sql:85.
+func (q *FindDocumentQuery) Part(part []byte) {
+	s := q.s
+	s.Select(1)
+	s.Set(1, rt.Bytes(part))
+}
+
+// All runs the query and returns every row.
+func (q *FindDocumentQuery) All(ctx context.Context) ([]FindDocumentRow, error) {
+	return rt.All(ctx, q.s, func(r *FindDocumentRow) []any {
+		return []any{&r.ID, rt.ScanNullJSON(&r.AJsonb), rt.ScanNullJSON(&r.AJSON), &r.Plain}
+	})
+}
+
+var querySetDocumentUnchecked = &rt.Query{
+	Name:        "SetDocumentUnchecked",
+	Placeholder: "$",
+	Params:      []string{"document", "id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nUPDATE documents SET a_jsonb = (SELECT "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ":: jsonb) WHERE id = "},
+		{Kind: rt.Param, Param: 1},
+	},
+}
+
+// SetDocumentUncheckedQuery is a SetDocumentUnchecked query that has not run yet.
+type SetDocumentUncheckedQuery struct {
+	s *rt.State
+}
+
+// SetDocumentUnchecked starts the query at all.sql:89.
+func (q *Queries) SetDocumentUnchecked(document []byte, id DocumentID) *SetDocumentUncheckedQuery {
+	s := rt.New(q.db, querySetDocumentUnchecked)
+	s.Set(0, rt.Bytes(document))
+	s.Set(1, id)
+	h := &SetDocumentUncheckedQuery{s: s}
+	return h
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *SetDocumentUncheckedQuery) Exec(ctx context.Context) (int64, error) {
+	return rt.Exec(ctx, q.s)
+}
+
+var queryGetDocument = &rt.Query{
+	Name:        "GetDocument",
+	Placeholder: "$",
+	Params:      []string{"id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT a_jsonb FROM documents WHERE id = "},
+		{Kind: rt.Param, Param: 0},
+	},
+}
+
+// GetDocumentRow is a result row of GetDocument.
+type GetDocumentRow struct {
+	AJsonb testdoc.Doc
+}
+
+// GetDocumentQuery is a GetDocument query that has not run yet.
+type GetDocumentQuery struct {
+	s *rt.State
+}
+
+// GetDocument starts the query at all.sql:93.
+func (q *Queries) GetDocument(id DocumentID) *GetDocumentQuery {
+	s := rt.New(q.db, queryGetDocument)
+	s.Set(0, id)
+	h := &GetDocumentQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *GetDocumentQuery) One(ctx context.Context) (GetDocumentRow, error) {
+	return rt.One(ctx, q.s, func(r *GetDocumentRow) []any { return []any{rt.ScanJSON(&r.AJsonb)} })
 }

@@ -33,3 +33,35 @@ SELECT CAST(:a AS INTEGER) AS a, CAST(:b AS TEXT) AS b, CAST(:c AS REAL) AS c, C
 
 -- name: CountEmpty :one
 SELECT count(*) FILTER (WHERE length(a_blob) = 0) AS n, count(*) FILTER (WHERE a_blob IS NULL) AS nulls FROM optional;
+
+-- name: AddDocument :one
+INSERT INTO documents (id, a_json, a_jsonb, other_json, other_jsonb, plain)
+VALUES (:id, :a_json, :a_jsonb, :other_json, :other_jsonb, :plain)
+RETURNING *;
+
+-- name: PutDocument :one
+INSERT INTO documents (id, a_json, a_jsonb) VALUES (:id, :document, :document2)
+ON CONFLICT (id) DO UPDATE SET other_json = :other, other_jsonb = excluded.a_jsonb
+RETURNING id, a_json AS renamed, other_json, other_jsonb;
+
+-- name: ChangeDocument :exec
+UPDATE documents SET
+  -- @opt Always
+  a_jsonb = :document,
+  -- @opt Maybe
+  other_jsonb = :other
+WHERE id = :id;
+
+-- name: FindDocument :many
+SELECT d.id, d.a_jsonb, o.a_json, o.plain FROM documents d LEFT JOIN documents o ON o.id = d.id + 1
+WHERE d.a_jsonb = :document
+  -- @opt Part
+  AND json_extract(d.a_jsonb, '$.title') = CAST(:part AS TEXT)
+ORDER BY d.id;
+
+-- name: SetDocumentUnchecked :exec
+-- An expression around the value: sqlopt does not see that it is stored.
+UPDATE documents SET a_jsonb = CAST(:document AS TEXT) WHERE id = :id;
+
+-- name: GetDocument :one
+SELECT a_jsonb FROM documents WHERE id = :id;

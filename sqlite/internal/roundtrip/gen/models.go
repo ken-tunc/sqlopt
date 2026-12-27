@@ -2,7 +2,14 @@
 
 package gen
 
-import ()
+import (
+	"github.com/ken-tunc/sqlopt/internal/testdoc"
+)
+
+// DocumentID is the type of these columns:
+//
+//   - documents.id
+type DocumentID int64
 
 // OptionalID is the type of these columns:
 //
@@ -13,6 +20,16 @@ type OptionalID int64
 //
 //   - required.id
 type RequiredID int64
+
+// Document is a row of documents.
+type Document struct {
+	ID         DocumentID
+	AJSON      testdoc.Doc
+	AJsonb     testdoc.Doc
+	OtherJSON  *testdoc.Doc
+	OtherJsonb *testdoc.Doc
+	Plain      *string
+}
 
 // Optional is a row of optional.
 type Optional struct {

@@ -13,6 +13,11 @@ var Source []byte
 //go:embed array.go
 var ArraySource []byte
 
+// JSONSource is copied too if columns with JSON have Go types.
+//
+//go:embed json.go
+var JSONSource []byte
+
 // ReuseSource is copied too if statements are to be reused.
 //
 //go:embed reuse.go

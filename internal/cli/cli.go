@@ -34,6 +34,9 @@ type Config struct {
 	// Types maps table.column to the name of a Go type, for keys without a
 	// foreign key.
 	Types map[string]string `json:"types"`
+	// JSON maps table.column to the Go type of the JSON documents in the column,
+	// with its import path.
+	JSON map[string]string `json:"json"`
 	// Sampled lists queries with too many combinations to check them all.
 	Sampled []string `json:"sampled"`
 	// AllowDirs may import database packages, AllowImports may be imported
@@ -132,11 +135,18 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 			return nil, fmt.Errorf("require: %s.%s has no Go type of its own, so another value could be passed by mistake; add a foreign key, or an entry under \"types\"", table, column)
 		}
 	}
+	docs, err := schema.FindDocs(cat, ids, cfg.JSON)
+	if err != nil {
+		return nil, err
+	}
+	if err := findTypes(cfg, docs); err != nil {
+		return nil, err
+	}
 	name, pkg, _ := d.Driver()
-	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: name, DriverPkg: pkg, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids}
+	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: name, DriverPkg: pkg, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids, Docs: docs}
 	in.TxOptions = d.TxOptions()
 	in.Reuse = d.ReuseStatements()
-	opt := check.Options{Placeholder: d.Placeholder(), Require: cfg.Require, IDs: ids, Sampled: cfg.Sampled}
+	opt := check.Options{Placeholder: d.Placeholder(), Require: cfg.Require, IDs: ids, Docs: docs, Sampled: cfg.Sampled}
 	files, err := queryFiles(filepath.Join(cfg.dir, cfg.Queries))
 	if err != nil {
 		return nil, err

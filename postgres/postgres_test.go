@@ -157,7 +157,7 @@ CREATE FUNCTION pick(anyelement, anyelement) RETURNS anyelement LANGUAGE sql AS 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(d.Params); got != "[{integer int32  false} {email string  false} {work string  false}]" {
+	if got := fmt.Sprint(d.Params); got != "[{integer int32  false false} {email string  false false} {work string  false false}]" {
 		t.Error(got)
 	}
 	if _, err := s.Describe(ctx, "INSERT INTO a (mail) VALUES ($1) ON CONFLICT (id) DO NOTHING"); err == nil || !strings.Contains(err.Error(), "no unique or exclusion constraint") {
@@ -357,5 +357,19 @@ func TestQueries(t *testing.T) {
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s\n%v", c.sql, err)
 		}
+	}
+}
+
+// TestJSONTypes checks which columns can have a Go type for their documents.
+func TestJSONTypes(t *testing.T) {
+	s := open(t, "CREATE DOMAIN document AS jsonb; CREATE TABLE a (b json, c jsonb, d document, e bytea, f text, g jsonb[])")
+	got := ""
+	for _, c := range s.Catalog().Tables[0].Columns {
+		if c.Type.JSON {
+			got += c.Name
+		}
+	}
+	if got != "bcd" {
+		t.Error(got)
 	}
 }

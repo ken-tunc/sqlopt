@@ -186,8 +186,12 @@ WHERE d.org = :org AND d.owner = :a AND d.id = :b AND d.owner = ANY(:c) AND d.id
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(r.Values); got != "[{{bigint int64  false} OrgID false} {{bigint int64  false} UserID false} {{bigint int64  false} DocID false} "+
-		"{{bigint[] int64  true} UserID false} {{bigint int64  false}  false} {{text string  false}  false}]" {
+	var values []string
+	for _, v := range r.Values {
+		values = append(values, fmt.Sprint(v.Type.DB, " ", v.Type.Array, " ", v.ID, " ", v.Null))
+	}
+	if got := strings.Join(values, ", "); got != "bigint false OrgID false, bigint false UserID false, bigint false DocID false, "+
+		"bigint[] true UserID false, bigint false  false, text false  false" {
 		t.Error(got)
 	}
 	got := ""
@@ -445,3 +449,65 @@ func TestConditions(t *testing.T) {
 		}
 	}
 }
+
+// TestDocuments checks which values get the Go type of a JSON column.
+func TestDocuments(t *testing.T) {
+	data := schema.Type{DB: "jsonb", Go: "[]byte", JSON: true}
+	plain := schema.Type{DB: "bytea", Go: "[]byte"}
+	f := func(params ...schema.Type) *documents {
+		return &documents{fake: fake{params: params}, cat: &schema.Catalog{Tables: []schema.Table{{Name: "t", Columns: []schema.Column{
+			column("t", "id", text, true), column("t", "a", data, true), column("t", "b", data, false), column("t", "other", data, true), column("t", "free", data, false), column("t", "note", text, false)}}}}}
+	}
+	for _, c := range []struct {
+		sql, want string // the types, or an error
+		types     []schema.Type
+	}{
+		{"INSERT INTO t (id, a, b, other, free) VALUES (:v, :w, :x, :y, :z)", "ID x.A x.A? x.B ?", []schema.Type{text, data, data, data, data}},
+		{"INSERT INTO t (a, b) VALUES (:v, :v)", "x.A", []schema.Type{data}},
+		{"INSERT INTO t (b) VALUES (:v), (:v)", "x.A?", []schema.Type{data}},
+		{"INSERT INTO t (b, free) VALUES (:v, :v)", "x.A?", []schema.Type{data}},
+		{"INSERT INTO t (free, b) VALUES (:v, :v)", "x.A?", []schema.Type{data}},
+		{"INSERT INTO t (a) VALUES (:v::text::jsonb)", "x.A", []schema.Type{text}},
+		{"INSERT INTO t (a) VALUES (:v::int::text::jsonb)", "", []schema.Type{number}},
+		{"INSERT INTO t (a) VALUES (f(:v))", "", []schema.Type{data}},
+		{"INSERT INTO t (a, free) VALUES (:v, f(:v))", "x.A", []schema.Type{data}},
+		{"INSERT INTO t (id, a) VALUES ('', '') ON CONFLICT (id) DO UPDATE SET a = :v, b = :w", "x.A x.A?", []schema.Type{data, data}},
+		{"INSERT INTO t (a,\nother) VALUES (:v,\n:v)", "q.sql:5: Q: :v is stored as x.A and as x.B; use two values", []schema.Type{data}},
+		{"INSERT INTO t (id, a) VALUES (:v,\n:v)", "q.sql:3: Q: :v is used as ID and as x.A; use two values", []schema.Type{text}},
+		{"UPDATE t SET b = :v WHERE id = :w", "x.A? ID", []schema.Type{data, text}},
+		{"UPDATE t SET b = :v WHERE id = :w AND b <> :v", "x.A ID", []schema.Type{data, text}},
+		// Only what is stored is a whole document for certain.
+		{"UPDATE t SET note = '' WHERE id = :v AND a = :w AND a @> :x", "ID  ", []schema.Type{text, data, data}},
+		{"UPDATE t SET note = '' WHERE id = :v AND f(:w)", "ID ", []schema.Type{text, plain}},
+	} {
+		qs, err := query.Parse("q.sql", "\n-- name: Q :exec\n"+c.sql, query.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := schema.GoType{Import: "x", Name: "A"}
+		r, err := Query(context.Background(), f(c.types...), "q.sql", qs[0], Options{Placeholder: "$",
+			IDs: schema.IDs{"t.id": "ID"}, Docs: schema.Docs{"t.a": a, "t.b": a, "t.other": {Import: "x", Name: "B"}}})
+		var got []string
+		if err != nil {
+			got = []string{err.Error()}
+		} else {
+			for _, v := range r.Values {
+				g := v.ID + v.Doc.String()
+				if v.Null {
+					g += "?"
+				}
+				got = append(got, g)
+			}
+		}
+		if g := strings.Join(got, " "); g != c.want {
+			t.Errorf("%s\ngot  %q\nwant %q", c.sql, g, c.want)
+		}
+	}
+}
+
+type documents struct {
+	fake
+	cat *schema.Catalog
+}
+
+func (d *documents) Catalog() *schema.Catalog { return d.cat }

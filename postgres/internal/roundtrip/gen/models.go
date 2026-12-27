@@ -3,8 +3,14 @@
 package gen
 
 import (
+	"github.com/ken-tunc/sqlopt/internal/testdoc"
 	"time"
 )
+
+// DocumentID is the type of these columns:
+//
+//   - documents.id
+type DocumentID int32
 
 // Mood is the enum mood.
 type Mood string
@@ -17,6 +23,16 @@ const (
 	MoodX          Mood = ""
 	MoodX10        Mood = "10%"
 )
+
+// Document is a row of documents.
+type Document struct {
+	ID         DocumentID
+	AJSON      testdoc.Doc
+	AJsonb     testdoc.Doc
+	OtherJSON  *testdoc.Doc
+	OtherJsonb *testdoc.Doc
+	Plain      []byte
+}
 
 // Optional is a row of optional.
 type Optional struct {

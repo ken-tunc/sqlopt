@@ -42,7 +42,8 @@ func (f fake) Close() error { return f.closeErr }
 func (fake) Catalog() *schema.Catalog {
 	number := schema.Type{DB: "bigint", Go: "int64"}
 	return &schema.Catalog{Tables: []schema.Table{
-		{Name: "docs", PrimaryKey: []string{"id"}, Columns: []schema.Column{{Table: "docs", Name: "id", Type: number, NotNull: true}, {Table: "docs", Name: "org", Type: number, NotNull: true}}},
+		{Name: "docs", PrimaryKey: []string{"id"}, Columns: []schema.Column{{Table: "docs", Name: "id", Type: number, NotNull: true}, {Table: "docs", Name: "org", Type: number, NotNull: true},
+			{Table: "docs", Name: "meta", Type: schema.Type{DB: "json", Go: "[]byte", JSON: true}}, {Table: "docs", Name: "more", Type: schema.Type{DB: "json", Go: "[]byte", JSON: true}}}},
 		{Name: "users", PrimaryKey: []string{"id"}, Columns: []schema.Column{{Table: "users", Name: "id", Type: number, NotNull: true}}},
 	}}
 }
@@ -54,6 +55,9 @@ func (f fake) Describe(_ context.Context, sql string) (*check.Desc, error) {
 	d := &check.Desc{Columns: f.Catalog().Tables[0].Columns[:1]}
 	if strings.Contains(sql, "$1") {
 		d.Params = []schema.Type{{DB: "bigint", Go: "int64"}}
+	}
+	if strings.Contains(sql, "SET meta = $1") {
+		d.Params = []schema.Type{{DB: "json", Go: "[]byte", JSON: true}, {DB: "bigint", Go: "int64"}}
 	}
 	return d, nil
 }
@@ -355,5 +359,71 @@ replace (
 	os.Remove(filepath.Join(dir, "go.mod"))
 	if status, _, errs := sqlopt(dir, "lint"); status != 1 || !strings.Contains(errs, "go.mod") {
 		t.Error(status, errs)
+	}
+}
+
+func TestJSON(t *testing.T) {
+	setting := func(types string) string { return config + `, "json": {` + types + `}}` }
+	files := map[string]string{
+		"docmeta/a.go":      "package docmeta\n\nimport _ \"os\"\n\nvar X int\n\nfunc F() {}\n\ntype (\n\tA struct{}\n\tMeta = A\n)\n",
+		"docmeta/b.go":      "package docmeta\n\ntype List[T any] struct{ X T }\n\ntype Any interface{}\n\ntype (\n\tFar = Near\n\tNear Any\n)\n",
+		"docmeta/a_test.go": "package docmeta\n\ntype InTest struct{}\n",
+		"cyclic/a.go":       "package cyclic\n\nimport \"example.com/app/deep\"\n\ntype Meta struct{ ID deep.ID }\n",
+		"deep/a.go":         "package deep\n\nimport \"example.com/app/gen\"\n\ntype ID = gen.DocID\n",
+		"cmd/a.go":          "package main\n\ntype Meta struct{}\n",
+		"broken/a.go":       "package broken\n\ntype Meta struct{\n",
+		"go-meta/a.go":      "package other\n\ntype Meta struct{}\n",
+		"empty/a.txt":       "",
+		"internal/m/a.go":   "package m\n\ntype Meta struct{}\n",
+		"x/internal/m/a.go": "package m\n\ntype Meta struct{}\n",
+	}
+	for _, c := range []struct{ types, want string }{ // want is "" for success
+		{`"docs.meta": "example.com/app/docmeta.Meta"`, ""},
+		{`"docs.meta": "example.com/app/docmeta.Meta", "docs.more": "example.com/app/go-meta.Meta"`, ""},
+		{`"docs.meta": "example.com/app/docmeta.Meta", "docs.more": "example.com/app/docmeta.A"`, ""},
+		{`"docs.meta": "encoding/json/jsontext.Value"`, ""},
+		{`"docs.org": "example.com/app/docmeta.Meta"`, "docs.org is bigint, which is not a type for JSON"},
+		{`"docs.x": "example.com/app/docmeta.Meta"`, `no column "docs.x"`},
+		{`"docs.meta": "example.com/app/docmeta.Mata"`, "json: type example.com/app/docmeta.Mata of docs.meta: the package has no such type"},
+		{`"docs.meta": "example.com/app/docmeta.Meta", "docs.more": "example.com/app/docmeta.X"`, "docmeta.X of docs.more: the package has no such type"},
+		{`"docs.meta": "example.com/app/docmeta.F"`, "the package has no such type"},
+		{`"docs.meta": "example.com/app/docmeta.File"`, "the package has no such type"}, // os.File
+		{`"docs.meta": "example.com/app/docmeta.InTest"`, "the package has no such type"},
+		{`"docs.meta": "example.com/app/docmeta.List"`, "it is generic"},
+		{`"docs.meta": "example.com/app/docmeta.Any"`, "it is an interface"},
+		{`"docs.meta": "example.com/app/docmeta.Near"`, "it is an interface"},
+		{`"docs.meta": "example.com/app/docmeta.Far"`, "it is an interface"},
+		{`"docs.meta": "example.com/app/internal/m.Meta"`, ""},
+		{`"docs.meta": "example.com/app/x/internal/m.Meta"`, "example.com/app/gen cannot import an internal package from there"},
+		{`"docs.meta": "example.com/app/nowhere.Meta"`, "json: type example.com/app/nowhere.Meta of docs.meta: "},
+		{`"docs.meta": "example.com/app/empty.Meta"`, "no required module provides package"},
+		{`"docs.meta": "./docmeta.Meta"`, "./docmeta is not an import path; write example.com/app/docmeta"},
+		{`"docs.meta": "example.com/app/cmd.Meta"`, "package main cannot be imported"},
+		{`"docs.meta": "example.com/app/broken.Meta"`, "broken/a.go:"},
+		{`"docs.meta": "example.com/app/cyclic.Meta"`, "its package uses the generated package example.com/app/gen"},
+		{`"docs.meta": "example.com/app/gen.Doc"`, "its package uses the generated package example.com/app/gen"},
+	} {
+		files["sqlopt.json"] = setting(c.types)
+		dir := project(t, files)
+		for _, when := range []string{"first", "again"} { // also when the generated package exists
+			status, _, errs := sqlopt(dir, "gen")
+			if c.want == "" && status != 0 || c.want != "" && (status != 1 || !strings.Contains(errs, c.want)) {
+				t.Errorf("%s, %s: %d %s", c.types, when, status, errs)
+			}
+			put(t, dir, "gen/models.go", "// Code generated by sqlopt. DO NOT EDIT.\n\npackage gen\n\ntype DocID int64\n")
+		}
+	}
+	files["sqlopt.json"] = setting(`"docs.meta": "example.com/app/go-meta.Meta"`)
+	files["sql/a.sql"] = "-- name: SetMeta :many\nUPDATE docs SET meta = :meta WHERE id = :id RETURNING id"
+	dir := project(t, files)
+	if status, _, errs := sqlopt(dir, "gen"); status != 0 {
+		t.Fatal(errs)
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "gen/models.go"))
+	if err != nil || !strings.Contains(string(src), `other "example.com/app/go-meta"`) || !strings.Contains(string(src), "*other.Meta") {
+		t.Error(err, string(src))
+	}
+	if src, err = os.ReadFile(filepath.Join(dir, "gen/a_sql.go")); err != nil || !strings.Contains(string(src), "SetMeta(meta *other.Meta, id DocID)") {
+		t.Error(err, string(src))
 	}
 }

@@ -216,6 +216,12 @@ func TestCompiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	vet(t, files)
+}
+
+// vet compiles the generated files. Others can be next to them.
+func vet(t *testing.T, files map[string][]byte) {
+	t.Helper()
 	dir := t.TempDir()
 	files["../go.mod"] = []byte("module example.com/app\n\ngo 1.27\n")
 	for name, src := range files {
@@ -264,7 +270,7 @@ func TestNoArrays(t *testing.T) {
 	in := input()
 	in.Catalog = &schema.Catalog{}
 	files, err := Generate(in)
-	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/rt.go"] == nil {
+	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/json.go"] != nil || files["internal/rt/rt.go"] == nil {
 		t.Error(err, len(files))
 	}
 }
@@ -326,4 +332,66 @@ func TestArgName(t *testing.T) {
 			t.Errorf("argName(%q) = %s, want %s", in, got, want)
 		}
 	}
+}
+
+// TestDocuments uses JSON columns with Go types, from packages whose names are
+// taken or no good names.
+func TestDocuments(t *testing.T) {
+	in := input(File{Name: "q.sql", Queries: results(t, `-- name: Q :many
+SELECT 1 FROM docs WHERE a = :a AND b = :meta AND c = :rt;
+-- name: Plain :many
+SELECT 1`,
+		map[string][]schema.Column{"Q": {
+			{Table: "docs", Name: "x", From: "data", Type: data},
+			{Table: "docs", Name: "data", Type: data, NotNull: true},
+			{Name: "data2", Type: data}, {Table: "docs", Name: "y", From: "moods", Type: array(mood)}},
+			"Plain": {{Name: "n", Type: number, NotNull: true}}},
+		map[string]check.Value{"a": {Type: data, Doc: schema.GoType{Import: "example.com/app/meta", Package: "meta", Name: "Meta"}},
+			"meta": {Type: data, Null: true, Doc: schema.GoType{Import: "example.com/app/other/meta", Package: "meta", Name: "Meta"}}, "rt": {Type: data}})})
+	in.Catalog.Tables[0].Columns = append(in.Catalog.Tables[0].Columns, col("m1", data), col("m2", data), col("m3", data), col("m4", data), col("m5", data), col("m6", data), col("m7", data))
+	for i := range in.Catalog.Tables[0].Columns {
+		in.Catalog.Tables[0].Columns[i].Table = "docs"
+	}
+	in.Docs = schema.Docs{
+		"docs.data": {Import: "example.com/app/meta", Package: "meta", Name: "Meta"},
+		"docs.m1":   {Import: "example.com/app/other/meta", Package: "meta", Name: "Meta"},
+		"docs.m2":   {Import: "example.com/app/rt", Package: "rt", Name: "Meta"},
+		"docs.m3":   {Import: "example.com/app/v2", Package: "string", Name: "Meta"},
+		"docs.m4":   {Import: "example.com/app/v3", Package: "queryQ", Name: "Meta"},
+		"docs.m5":   {Import: "time", Package: "time", Name: "Time"},
+		"docs.m6":   {Import: "example.com/app/go-x", Package: "x", Name: "Meta"},
+		"docs.m7":   {Import: "example.com/app/meta3", Package: "meta", Name: "Meta"}, // gets the name of its directory
+	}
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := func(name string) string { return strings.Join(strings.Fields(string(files[name])), " ") }
+	for _, want := range []string{
+		` "example.com/app/meta" `, ` meta2 "example.com/app/other/meta" `, ` rt2 "example.com/app/rt" `, ` json "example.com/app/v2" `,
+		` json2 "example.com/app/v3" `, ` x "example.com/app/go-x" `, ` meta3 "example.com/app/meta3" `, ` "time" `,
+		"Data *meta.Meta", "M1 meta2.Meta M2 rt2.Meta M3 json.Meta M4 json2.Meta M5 time.Time M6 x.Meta M7 meta3.Meta }",
+	} {
+		if !strings.Contains(words("models.go"), want) {
+			t.Errorf("no %q in %s", want, files["models.go"])
+		}
+	}
+	if strings.Contains(words("models.go"), `meta "example.com/app/meta"`) {
+		t.Error("the import repeats the name of the package")
+	}
+	for _, want := range []string{
+		"X *meta.Meta Data meta.Meta Data2 []byte Y []Mood }",
+		"Q(a meta.Meta, meta *meta2.Meta, rt_ []byte)",
+		"rt.SetJSON(s, 0, a) rt.SetNullJSON(s, 1, meta) s.Set(2, rt.Bytes(rt_))",
+		"rt.ScanNullJSON(&r.X), rt.ScanJSON(&r.Data), &r.Data2, rt.ScanArray(&r.Y)",
+	} {
+		if !strings.Contains(words("q_sql.go"), want) {
+			t.Errorf("no %q in %s", want, files["q_sql.go"])
+		}
+	}
+	for _, p := range []string{"meta", "other/meta", "rt", "v2", "v3", "go-x", "meta3"} {
+		name := map[string]string{"meta": "meta", "other/meta": "meta", "rt": "rt", "v2": "string", "v3": "queryQ", "go-x": "x", "meta3": "meta"}[p]
+		files["../"+p+"/x.go"] = []byte("package " + name + "\n\ntype Meta struct{ A int }\n")
+	}
+	vet(t, files)
 }
