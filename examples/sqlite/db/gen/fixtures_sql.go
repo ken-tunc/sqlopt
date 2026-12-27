@@ -5,6 +5,7 @@ package gen
 import (
 	"context"
 	"github.com/ken-tunc/sqlopt/examples/sqlite/db/gen/internal/rt"
+	"time"
 )
 
 var queryAddUser = &rt.Query{
@@ -71,15 +72,15 @@ type AddDocQuery struct {
 }
 
 // AddDoc starts the query at fixtures.sql:4.
-func (q *Queries) AddDoc(orgID OrgID, ownerID UserID, title string, status string, visibility string, dueAt *int64, updatedAt int64) *AddDocQuery {
+func (q *Queries) AddDoc(orgID OrgID, ownerID UserID, title string, status string, visibility string, dueAt *time.Time, updatedAt time.Time) *AddDocQuery {
 	s := rt.New(q.db, queryAddDoc)
 	s.Set(0, orgID)
 	s.Set(1, ownerID)
 	s.Set(2, title)
 	s.Set(3, status)
 	s.Set(4, visibility)
-	s.Set(5, dueAt)
-	s.Set(6, updatedAt)
+	rt.SetNullTime(s, 5, dueAt, "2006-01-02 15:04:05.000")
+	rt.SetTime(s, 6, updatedAt, "2006-01-02 15:04:05.000")
 	h := &AddDocQuery{s: s}
 	return h
 }
@@ -87,7 +88,7 @@ func (q *Queries) AddDoc(orgID OrgID, ownerID UserID, title string, status strin
 // One runs the query. It fails unless there is exactly one row.
 func (q *AddDocQuery) One(ctx context.Context) (Document, error) {
 	return rt.One(ctx, q.s, func(r *Document) []any {
-		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, &r.DueAt, &r.UpdatedAt}
+		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, rt.ScanNullTime(&r.DueAt, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.UpdatedAt, "2006-01-02 15:04:05.000")}
 	})
 }
 
@@ -148,11 +149,11 @@ type AddFavoriteQuery struct {
 }
 
 // AddFavorite starts the query at fixtures.sql:12.
-func (q *Queries) AddFavorite(folderID FolderID, documentID DocumentID, addedAt int64) *AddFavoriteQuery {
+func (q *Queries) AddFavorite(folderID FolderID, documentID DocumentID, addedAt time.Time) *AddFavoriteQuery {
 	s := rt.New(q.db, queryAddFavorite)
 	s.Set(0, folderID)
 	s.Set(1, documentID)
-	s.Set(2, addedAt)
+	rt.SetTime(s, 2, addedAt, "2006-01-02 15:04:05.000")
 	h := &AddFavoriteQuery{s: s}
 	return h
 }
@@ -190,6 +191,6 @@ func (q *Queries) AllDocs(orgID OrgID) *AllDocsQuery {
 // All runs the query and returns every row.
 func (q *AllDocsQuery) All(ctx context.Context) ([]Document, error) {
 	return rt.All(ctx, q.s, func(r *Document) []any {
-		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, &r.DueAt, &r.UpdatedAt}
+		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, rt.ScanNullTime(&r.DueAt, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.UpdatedAt, "2006-01-02 15:04:05.000")}
 	})
 }

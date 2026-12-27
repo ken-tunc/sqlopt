@@ -208,8 +208,7 @@ func definesCTE(sql, name string) bool {
 // ---- schema ----
 
 // goTypes are the declared types that are supported. SQLite has no type for
-// dates, and text dates compare correctly in one fixed format only. NUMERIC and
-// DECIMAL are floats, which lose digits.
+// dates; see timeFormats. NUMERIC and DECIMAL are floats, which lose digits.
 var goTypes = map[string]string{
 	"integer": "int64", "int": "int64", "bigint": "int64", "smallint": "int64", "tinyint": "int64",
 	"text": "string", "varchar": "string", "char": "string",
@@ -282,12 +281,15 @@ func (s *session) load(ddl string) error {
 		return err
 	}
 	for _, t := range tables {
-		if err := s.loadTable(t[0], t[1] == "view"); err != nil {
+		if err := s.loadTable(t[0], t[1] == "view", t[2]); err != nil {
 			return fmt.Errorf("%s %s: %w", t[1], t[0], err)
 		}
 	}
 	for _, t := range tables {
 		if t[1] == "view" {
+			if err := s.viewTypes(t[0]); err != nil {
+				return err
+			}
 			if err := s.readersOf(t[0], tables); err != nil {
 				return err
 			}
@@ -323,7 +325,7 @@ var (
 	replaces = regexp.MustCompile(`(?is)\bconflict(\s|/\*.*?\*/|--[^\n]*\n)*replace\b`)
 )
 
-func (s *session) loadTable(original string, view bool) error {
+func (s *session) loadTable(original string, view bool, ddl string) error {
 	name := strings.ToLower(original)
 	if s.cat.Table(name) != nil {
 		return fmt.Errorf("two tables are called %s; sqlopt ignores the case of all letters", name)
@@ -332,15 +334,25 @@ func (s *session) loadTable(original string, view bool) error {
 	s.views[name] = view
 	// A primary key of one INTEGER column is the row number, which is never
 	// NULL, unless SQLite made an index for it. Other primary keys allow NULL.
-	cols, err := s.rows(`SELECT c.name, c.type, c."notnull", c.pk, NOT EXISTS (SELECT 1 FROM pragma_index_list(?1) i WHERE i.origin = 'pk')
+	cols, err := s.rows(`SELECT c.name, c.type, c."notnull", c.pk, NOT EXISTS (SELECT 1 FROM pragma_index_list(?1) i WHERE i.origin = 'pk'), coalesce(c.dflt_value, 'NULL')
 		FROM pragma_table_xinfo(?1) c WHERE c.hidden <> 1 ORDER BY c.cid`, original)
 	if err != nil {
 		return err
 	}
+	formats := map[string]string{}
+	if !view {
+		if formats, err = timeFormats(ddl); err != nil {
+			return err
+		}
+	}
 	keys := map[string]string{}
 	for _, c := range cols {
 		c[0], c[1] = strings.ToLower(c[0]), strings.ToLower(c[1])
-		t.Columns = append(t.Columns, schema.Column{Table: name, Name: c[0], Type: s.TypeNamed(c[1]), NotNull: c[2] == "1" || c[3] != "0" && c[4] == "1"})
+		typ, err := s.columnType(c[0], c[1], formats[c[0]], c[5])
+		if err != nil {
+			return err
+		}
+		t.Columns = append(t.Columns, schema.Column{Table: name, Name: c[0], Type: typ, NotNull: c[2] == "1" || c[3] != "0" && c[4] == "1"})
 		if c[3] != "0" {
 			keys[c[3]] = c[0]
 		}

@@ -65,3 +65,34 @@ UPDATE documents SET a_jsonb = CAST(:document AS TEXT) WHERE id = :id;
 
 -- name: GetDocument :one
 SELECT a_jsonb FROM documents WHERE id = :id;
+
+-- name: AddTime :one
+INSERT INTO times (id, a_time, a_day, other_time, other_day) VALUES (:id, :a_time, :a_day, :other_time, :other_day)
+RETURNING *;
+
+-- name: ChangeTime :exec
+UPDATE times SET a_time = :a_time, other_day = :other_day WHERE id = :id;
+
+-- name: FindTimes :many
+SELECT * FROM times t
+WHERE TRUE
+  -- @opt From
+  AND t.a_time >= :from
+  -- @opt Before
+  AND t.a_time < :before
+  -- @opt Days
+  AND t.a_day BETWEEN :first AND :last
+  -- @opt Is
+  AND t.a_time IN (:at)
+ORDER BY
+  -- @sort Time
+  t.a_time,
+  -- @sort Day
+  t.a_day,
+  t.id;
+
+-- name: Recent :many
+SELECT r.at, r.other_day FROM recent r WHERE r.at >= :since ORDER BY r.at DESC;
+
+-- name: AddDefault :one
+INSERT INTO times (id, a_time, a_day) VALUES (:id, :a_time, :a_day) RETURNING other_time;

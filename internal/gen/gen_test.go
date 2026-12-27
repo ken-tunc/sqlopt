@@ -274,7 +274,7 @@ func TestNoArrays(t *testing.T) {
 	in := input()
 	in.Catalog = &schema.Catalog{}
 	files, err := Generate(in)
-	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/json.go"] != nil || files["internal/rt/range.go"] != nil || files["pgrange/pgrange.go"] != nil || files["internal/rt/rt.go"] == nil {
+	if err != nil || files["internal/rt/array.go"] != nil || files["internal/rt/json.go"] != nil || files["internal/rt/range.go"] != nil || files["internal/rt/time.go"] != nil || files["pgrange/pgrange.go"] != nil || files["internal/rt/rt.go"] == nil {
 		t.Error(err, len(files))
 	}
 }
@@ -454,5 +454,34 @@ func Test(t *testing.T) {
 	}
 }
 `)
+	vet(t, files)
+}
+
+// TestTimes uses times stored as text next to those of a database that has a type for them.
+func TestTimes(t *testing.T) {
+	day, exact := text, text
+	day.Go, day.Time = "time.Time", query.TimeFormats[1].SQL
+	exact.Go, exact.Time = "time.Time", query.TimeFormats[0].SQL
+	in := input(File{Name: "q.sql", Queries: results(t, "-- name: Q :many\nSELECT 1 FROM docs WHERE a = :a AND b = :b AND c = :c",
+		map[string][]schema.Column{"Q": {col("x", day), null("y", exact), col("z", stamp)}},
+		map[string]check.Value{"a": {Type: exact}, "b": {Type: day, Null: true}, "c": {Type: stamp}})})
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files["internal/rt/time.go"] == nil {
+		t.Error("time.go is missing")
+	}
+	got := strings.Join(strings.Fields(string(files["q_sql.go"])), " ")
+	for _, want := range []string{
+		"X time.Time Y *time.Time Z time.Time }",
+		"Q(a time.Time, b *time.Time, c time.Time)",
+		`rt.SetTime(s, 0, a, "2006-01-02 15:04:05.000") rt.SetNullTime(s, 1, b, "2006-01-02") s.Set(2, c)`,
+		`rt.ScanTime(&r.X, "2006-01-02"), rt.ScanNullTime(&r.Y, "2006-01-02 15:04:05.000"), &r.Z`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s is missing in\n%s", want, got)
+		}
+	}
 	vet(t, files)
 }

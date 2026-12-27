@@ -16,6 +16,8 @@ type Type struct {
 	Array bool
 	JSON  bool   // made for JSON documents, or the usual type for them
 	Range string // for a range, the name of the type of its bounds
+	Time  string // for times stored as text, their format: query.TimeFormat.SQL
+	Hint  string // what to do instead, if the type is not supported
 }
 
 // Column is a column of a table or of a result.

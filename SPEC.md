@@ -280,8 +280,11 @@ accepts more than other databases.
   result column write a comparison inside: `CAST(x <> 0 AS BOOLEAN)`.
 - Declared types that are supported: `INTEGER`, `INT`, `BIGINT`, `SMALLINT` and
   `TINYINT` (all `int64`), `TEXT`, `VARCHAR` and `CHAR`, `REAL`, `DOUBLE` and
-  `FLOAT`, `BLOB`, `BOOLEAN`. There is none for dates or decimals: SQLite stores
-  them as text or numbers, so the schema should say which.
+  `FLOAT`, `BLOB`, `BOOLEAN`. SQLite has no type for times; see below.
+- `NUMERIC` and `DECIMAL` are an error, because SQLite stores such values as floats:
+  `12345678901234567.89` becomes `12345678901234568`. Declare an amount of money as
+  `INTEGER` and count in the smallest unit, such as cents. `TEXT` keeps all digits too,
+  but then SQL sorts `10` before `9`, and `sum` calculates with floats.
 - A column can hold values of other types unless its table is `STRICT`. Reading such
   a value is an error.
 - `SELECT id, max(x) FROM t` returns a row of NULLs for an empty table. All columns
@@ -303,6 +306,65 @@ accepts more than other databases.
 - After the schema has changed, SQLite compiles a kept statement again by itself. If
   `SELECT *` has more or fewer columns than before, the query is an error. `db.Check` always
   compiles.
+
+#### Times
+
+A `TEXT` column is a `time.Time` if a constraint makes SQLite reject everything that is not
+a time in one fixed format. There is no setting; sqlopt recognises these two constraints:
+
+```sql
+CREATE TABLE documents (
+  id         INTEGER PRIMARY KEY,
+  due_on     TEXT CHECK (due_on IS strftime('%Y-%m-%d', due_on)),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+             CHECK (updated_at IS strftime('%Y-%m-%d %H:%M:%f', updated_at))
+) STRICT;
+```
+
+- `updated_at` holds text like `2026-12-26 10:00:00.000`, in UTC, and is cut off to
+  milliseconds, the most that the functions of SQLite write. A value in a condition is cut
+  off in the same way.
+- `due_on` holds the day that the `time.Time` has in its own time zone, as in PostgreSQL.
+- What comes back is in UTC. The years 0 to 9999 can be stored; others are an error.
+- The constraint needs `IS`. With `=`, any text is accepted, because `strftime` returns NULL
+  for text that is no time, and a CHECK accepts NULL. `gen` reports `=` as an error.
+- `gen` also reports a `DEFAULT` in another format. `CURRENT_TIMESTAMP` is one: it has no
+  milliseconds.
+- Columns declared as `DATE`, `DATETIME` or `TIMESTAMP` are an error where a query uses them.
+  The driver would guess what their values mean, and read the integer 1000000 as a day in
+  1976 BC.
+- Reading text in another format is an error, in case the database does not have the
+  constraint.
+
+SQL compares such a column as text, so the other side needs the same format. Otherwise
+`updated_at >= '2026-12-26T00:00:00'` would leave out all of that day without an error.
+`gen` accepts these, and rejects everything else:
+
+- a value, `NULL`, another column of the same kind, or a literal in the same format;
+- `strftime('%Y-%m-%d %H:%M:%f', ...)`, or `'%Y-%m-%d'` for days, around any expression;
+- `max`, `min`, `coalesce`, `ifnull`, `nullif` and subqueries with one column, if all that
+  they can return is in this list.
+
+This covers comparisons, `IS`, `IN`, `BETWEEN`, `CASE`, and `SET column = ...`. `LIKE` is
+allowed with any text. What sqlopt does not see:
+
+- A column that goes through a CTE or a subquery in FROM, `||`, a CAST or another function
+  than those above, or that is the result of a `CASE`. It is ordinary text then.
+- Comparisons inside views and triggers, and those of `USING` and `NATURAL JOIN`.
+
+An expression such as `max(updated_at)` needs `CAST(... AS TEXT)` like any other, and is a
+`string` in Go.
+
+To move an existing column to this format, look for text that is not a time first, because
+`strftime` turns it into NULL. A number is taken for a Julian day, or is NULL too:
+
+```sql
+SELECT * FROM documents WHERE updated_at IS NOT NULL AND strftime('%Y-%m-%d %H:%M:%f', updated_at) IS NULL;
+UPDATE documents SET updated_at = strftime('%Y-%m-%d %H:%M:%f', updated_at);
+ALTER TABLE documents ADD CONSTRAINT updated_at_format CHECK (updated_at IS strftime('%Y-%m-%d %H:%M:%f', updated_at));
+```
+
+`ADD CONSTRAINT` needs a recent SQLite; the one that the driver brings has it.
 
 ## Imports
 
@@ -462,6 +524,9 @@ What to know about the theorems on whole queries:
   and no kept statement may hold a lock.
 - Random callbacks run, and what their queries ran on is compared with what `lint`
   reports.
+- Random times are stored in SQLite and compared and sorted by SQL and by Go, with the same
+  result. Random comparisons of time columns that `gen` accepts must give the same result
+  as after converting both sides with `strftime`.
 - Go code that must not compile is compiled, and has to fail for the right reason.
 - `make fuzz` feeds arbitrary text: no crash, no endless loop, no lost token.
 - `make mutate` breaks the code in one place at a time. The tests must notice

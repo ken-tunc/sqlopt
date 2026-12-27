@@ -2,7 +2,9 @@
 
 package gen
 
-import ()
+import (
+	"time"
+)
 
 // DocumentID is the type of these columns:
 //
@@ -36,15 +38,15 @@ type Document struct {
 	Title      string
 	Status     string
 	Visibility string
-	DueAt      *int64
-	UpdatedAt  int64
+	DueAt      *time.Time
+	UpdatedAt  time.Time
 }
 
 // Favorite is a row of favorites.
 type Favorite struct {
 	FolderID   FolderID
 	DocumentID DocumentID
-	AddedAt    int64
+	AddedAt    time.Time
 }
 
 // Share is a row of shares.
