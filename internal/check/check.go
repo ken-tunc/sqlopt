@@ -3,6 +3,7 @@
 package check
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -106,6 +107,10 @@ func (c *checker) fail(line int, f string, a ...any) error {
 
 func (c *checker) has(table, column string) bool { return c.s.Catalog().Column(table, column) != nil }
 
+func (c *checker) timeFormat(table, column string) string {
+	return c.s.Catalog().Column(table, column).Type.Time
+}
+
 // Query checks one query against the database.
 func Query(ctx context.Context, s Session, file string, q *query.Query, o Options) (*Result, error) {
 	c := &checker{Options: o, s: s, q: q, file: file}
@@ -124,6 +129,9 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 		}
 	}
 	if err := c.supported(desc); err != nil {
+		return nil, err
+	}
+	if err := q.TimeComparisons(c.has, c.timeFormat); err != nil {
 		return nil, err
 	}
 	if err := c.cuts(ctx, written, desc); err != nil {
@@ -164,8 +172,8 @@ func (c *checker) infer(s Untyped, d *Desc) (*Desc, error) {
 			case t.DB == "":
 			case old.DB == "":
 				*old = t
-			case old.Go != t.Go:
-				return nil, c.fail(u.Line, ":%s is used as %s and as %s; use two values", c.q.Params[p], old.DB, t.DB)
+			case old.Go != t.Go || old.Time != t.Time:
+				return nil, c.fail(u.Line, ":%s is used as %s and as %s; use two values", c.q.Params[p], describe(*old), describe(t))
 			}
 		}
 		if out.Params[p].DB == "" {
@@ -190,17 +198,24 @@ func (c *checker) infer(s Untyped, d *Desc) (*Desc, error) {
 	return out, nil
 }
 
+func describe(t schema.Type) string {
+	if t.Time != "" {
+		return fmt.Sprintf("a time in the format '%s'", t.Time)
+	}
+	return t.DB
+}
+
 var plainName = regexp.MustCompile(`^[\pL_][\pL\d_]*$`)
 
 func (c *checker) supported(d *Desc) error {
 	for i, p := range d.Params {
 		if p.Go == "" {
-			return c.fail(c.q.Line, ":%s has type %s, which is not supported; cast it to another type", c.q.Params[i], p.DB)
+			return c.fail(c.q.Line, ":%s has type %s, which is not supported; %s", c.q.Params[i], p.DB, cmp.Or(p.Hint, "cast it to another type"))
 		}
 	}
 	for _, col := range d.Columns {
 		if col.Type.Go == "" {
-			return c.fail(c.q.Line, "column %s has type %s, which is not supported; leave it out or cast it to another type", col.Name, col.Type.DB)
+			return c.fail(c.q.Line, "column %s has type %s, which is not supported; %s", col.Name, col.Type.DB, cmp.Or(col.Type.Hint, "leave it out or cast it to another type"))
 		}
 	}
 	if (c.q.Kind == "exec") != (len(d.Columns) == 0) {

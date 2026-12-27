@@ -6,6 +6,7 @@ import (
 	"context"
 	"github.com/ken-tunc/sqlopt/internal/testdoc"
 	"github.com/ken-tunc/sqlopt/sqlite/internal/roundtrip/gen/internal/rt"
+	"time"
 )
 
 var queryAddRequired = &rt.Query{
@@ -618,4 +619,303 @@ func (q *Queries) GetDocument(id DocumentID) *GetDocumentQuery {
 // One runs the query. It fails unless there is exactly one row.
 func (q *GetDocumentQuery) One(ctx context.Context) (GetDocumentRow, error) {
 	return rt.One(ctx, q.s, func(r *GetDocumentRow) []any { return []any{rt.ScanJSON(&r.AJsonb)} })
+}
+
+var queryAddTime = &rt.Query{
+	Name:        "AddTime",
+	Placeholder: "?",
+	Params:      []string{"id", "a_time", "a_day", "other_time", "other_day"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO times (id, a_time, a_day, other_time, other_day) VALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 4},
+		{Kind: rt.Text, Text: ")\nRETURNING *"},
+	},
+}
+
+// AddTimeQuery is a AddTime query that has not run yet.
+type AddTimeQuery struct {
+	s *rt.State
+}
+
+// AddTime starts the query at all.sql:69.
+func (q *Queries) AddTime(id TimeID, aTime time.Time, aDay time.Time, otherTime *time.Time, otherDay *time.Time) *AddTimeQuery {
+	s := rt.New(q.db, queryAddTime)
+	s.Set(0, id)
+	rt.SetTime(s, 1, aTime, "2006-01-02 15:04:05.000")
+	rt.SetTime(s, 2, aDay, "2006-01-02")
+	rt.SetNullTime(s, 3, otherTime, "2006-01-02 15:04:05.000")
+	rt.SetNullTime(s, 4, otherDay, "2006-01-02")
+	h := &AddTimeQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddTimeQuery) One(ctx context.Context) (Time, error) {
+	return rt.One(ctx, q.s, func(r *Time) []any {
+		return []any{&r.ID, rt.ScanTime(&r.ATime, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.ADay, "2006-01-02"), rt.ScanNullTime(&r.OtherTime, "2006-01-02 15:04:05.000"), rt.ScanNullTime(&r.OtherDay, "2006-01-02")}
+	})
+}
+
+var queryChangeTime = &rt.Query{
+	Name:        "ChangeTime",
+	Placeholder: "?",
+	Params:      []string{"a_time", "other_day", "id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nUPDATE times SET a_time = "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", other_day = "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: " WHERE id = "},
+		{Kind: rt.Param, Param: 2},
+	},
+}
+
+// ChangeTimeQuery is a ChangeTime query that has not run yet.
+type ChangeTimeQuery struct {
+	s *rt.State
+}
+
+// ChangeTime starts the query at all.sql:73.
+func (q *Queries) ChangeTime(aTime time.Time, otherDay *time.Time, id TimeID) *ChangeTimeQuery {
+	s := rt.New(q.db, queryChangeTime)
+	rt.SetTime(s, 0, aTime, "2006-01-02 15:04:05.000")
+	rt.SetNullTime(s, 1, otherDay, "2006-01-02")
+	s.Set(2, id)
+	h := &ChangeTimeQuery{s: s}
+	return h
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *ChangeTimeQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
+
+var queryFindTimes = &rt.Query{
+	Name:        "FindTimes",
+	Placeholder: "?",
+	Params:      []string{"from", "before", "first", "last", "at"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "From"},
+		{Name: "Before"},
+		{Name: "Days"},
+		{Name: "Is"},
+		{Name: "Time", Sort: true},
+		{Name: "Day", Sort: true},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT * FROM times t\n"},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "TRUE"},
+			}},
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.a_time >= "},
+				{Kind: rt.Param, Param: 0},
+			}},
+			{Kind: rt.Item, Frag: 2, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.a_time < "},
+				{Kind: rt.Param, Param: 1},
+			}},
+			{Kind: rt.Item, Frag: 3, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.a_day BETWEEN "},
+				{Kind: rt.Param, Param: 2},
+				{Kind: rt.Text, Text: " AND "},
+				{Kind: rt.Param, Param: 3},
+			}},
+			{Kind: rt.Item, Frag: 4, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.a_time IN ("},
+				{Kind: rt.Param, Param: 4},
+				{Kind: rt.Text, Text: ")"},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\n"},
+		{Kind: rt.List, Prefix: "ORDER BY ", Sep: ", ", Nodes: []rt.Node{
+			{Kind: rt.Sort, Frag: 5, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.a_time"},
+			}},
+			{Kind: rt.Sort, Frag: 6, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.a_day"},
+			}},
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "t.id"},
+			}},
+		}},
+	},
+}
+
+// FindTimesOrder is a sort key with its direction.
+type FindTimesOrder struct{ o rt.Order }
+
+// FindTimesSortKey is a key that FindTimes can be sorted by.
+type FindTimesSortKey struct {
+	s    *rt.State
+	frag int
+}
+
+// Asc sorts in ascending order.
+func (k FindTimesSortKey) Asc() FindTimesOrder {
+	return FindTimesOrder{rt.NewOrder(k.s, k.frag, false)}
+}
+
+// Desc sorts in descending order.
+func (k FindTimesSortKey) Desc() FindTimesOrder {
+	return FindTimesOrder{rt.NewOrder(k.s, k.frag, true)}
+}
+
+// FindTimesQuery is a FindTimes query that has not run yet.
+type FindTimesQuery struct {
+	s *rt.State
+	// Sort has the keys that OrderBy accepts.
+	Sort struct {
+		Time FindTimesSortKey
+		Day  FindTimesSortKey
+	}
+}
+
+// FindTimes starts the query at all.sql:76.
+func (q *Queries) FindTimes() *FindTimesQuery {
+	s := rt.New(q.db, queryFindTimes)
+	h := &FindTimesQuery{s: s}
+	h.Sort.Time = FindTimesSortKey{s, 5}
+	h.Sort.Day = FindTimesSortKey{s, 6}
+	return h
+}
+
+// From selects the fragment at all.sql:79.
+func (q *FindTimesQuery) From(from time.Time) {
+	s := q.s
+	s.Select(1)
+	rt.SetTime(s, 0, from, "2006-01-02 15:04:05.000")
+}
+
+// Before selects the fragment at all.sql:81.
+func (q *FindTimesQuery) Before(before time.Time) {
+	s := q.s
+	s.Select(2)
+	rt.SetTime(s, 1, before, "2006-01-02 15:04:05.000")
+}
+
+// Days selects the fragment at all.sql:83.
+func (q *FindTimesQuery) Days(first time.Time, last time.Time) {
+	s := q.s
+	s.Select(3)
+	rt.SetTime(s, 2, first, "2006-01-02")
+	rt.SetTime(s, 3, last, "2006-01-02")
+}
+
+// Is selects the fragment at all.sql:85.
+func (q *FindTimesQuery) Is(at time.Time) {
+	s := q.s
+	s.Select(4)
+	rt.SetTime(s, 4, at, "2006-01-02 15:04:05.000")
+}
+
+// OrderBy adds sort keys. The first one is the most significant.
+func (q *FindTimesQuery) OrderBy(orders ...FindTimesOrder) {
+	for _, o := range orders {
+		q.s.OrderBy(o.o)
+	}
+}
+
+// All runs the query and returns every row.
+func (q *FindTimesQuery) All(ctx context.Context) ([]Time, error) {
+	return rt.All(ctx, q.s, func(r *Time) []any {
+		return []any{&r.ID, rt.ScanTime(&r.ATime, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.ADay, "2006-01-02"), rt.ScanNullTime(&r.OtherTime, "2006-01-02 15:04:05.000"), rt.ScanNullTime(&r.OtherDay, "2006-01-02")}
+	})
+}
+
+var queryRecent = &rt.Query{
+	Name:        "Recent",
+	Placeholder: "?",
+	Params:      []string{"since"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT r.at, r.other_day FROM recent r WHERE r.at >= "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: " ORDER BY r.at DESC"},
+	},
+}
+
+// RecentRow is a result row of Recent.
+type RecentRow struct {
+	At       *time.Time
+	OtherDay *time.Time
+}
+
+// RecentQuery is a Recent query that has not run yet.
+type RecentQuery struct {
+	s *rt.State
+}
+
+// Recent starts the query at all.sql:94.
+func (q *Queries) Recent(since time.Time) *RecentQuery {
+	s := rt.New(q.db, queryRecent)
+	rt.SetTime(s, 0, since, "2006-01-02 15:04:05.000")
+	h := &RecentQuery{s: s}
+	return h
+}
+
+// All runs the query and returns every row.
+func (q *RecentQuery) All(ctx context.Context) ([]RecentRow, error) {
+	return rt.All(ctx, q.s, func(r *RecentRow) []any {
+		return []any{rt.ScanNullTime(&r.At, "2006-01-02 15:04:05.000"), rt.ScanNullTime(&r.OtherDay, "2006-01-02")}
+	})
+}
+
+var queryAddDefault = &rt.Query{
+	Name:        "AddDefault",
+	Placeholder: "?",
+	Params:      []string{"id", "a_time", "a_day"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO times (id, a_time, a_day) VALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ") RETURNING other_time"},
+	},
+}
+
+// AddDefaultRow is a result row of AddDefault.
+type AddDefaultRow struct {
+	OtherTime *time.Time
+}
+
+// AddDefaultQuery is a AddDefault query that has not run yet.
+type AddDefaultQuery struct {
+	s *rt.State
+}
+
+// AddDefault starts the query at all.sql:97.
+func (q *Queries) AddDefault(id TimeID, aTime time.Time, aDay time.Time) *AddDefaultQuery {
+	s := rt.New(q.db, queryAddDefault)
+	s.Set(0, id)
+	rt.SetTime(s, 1, aTime, "2006-01-02 15:04:05.000")
+	rt.SetTime(s, 2, aDay, "2006-01-02")
+	h := &AddDefaultQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddDefaultQuery) One(ctx context.Context) (AddDefaultRow, error) {
+	return rt.One(ctx, q.s, func(r *AddDefaultRow) []any { return []any{rt.ScanNullTime(&r.OtherTime, "2006-01-02 15:04:05.000")} })
 }

@@ -50,6 +50,7 @@ type generator struct {
 	arrays bool
 	docs   bool
 	ranges bool
+	times  bool
 }
 
 // Generate returns the files of the package by relative path.
@@ -95,6 +96,9 @@ func Generate(in Input) (map[string][]byte, error) {
 	if g.ranges {
 		g.files["internal/rt/range.go"] = append([]byte(Header), rt.RangeSource...)
 		g.files[RangePackage+"/pgrange.go"] = fmt.Appendf(nil, Header+rangeSource, in.Import+"/internal/rt")
+	}
+	if g.times {
+		g.files["internal/rt/time.go"] = append([]byte(Header), rt.TimeSource...)
 	}
 	if g.Reuse {
 		g.files["internal/rt/reuse.go"] = append([]byte(Header), rt.ReuseSource...)
@@ -156,6 +160,7 @@ func (g *generator) typeOf(p *page, t schema.Type, id string) string {
 			p.use("time")
 		}
 	case name == "time.Time":
+		g.times = g.times || t.Time != ""
 		p.use("time")
 	}
 	if t.Array {

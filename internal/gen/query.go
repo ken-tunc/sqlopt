@@ -139,6 +139,10 @@ func (w *writer) scan(row string) string {
 			d = fmt.Sprintf("rt.ScanRange(%s, %q)", d, c.Type.Range)
 		case c.Type.Range != "":
 			d = fmt.Sprintf("rt.ScanNullRange(%s, %q)", d, c.Type.Range)
+		case c.Type.Time != "" && c.NotNull:
+			d = fmt.Sprintf("rt.ScanTime(%s, %q)", d, layout(c.Type))
+		case c.Type.Time != "":
+			d = fmt.Sprintf("rt.ScanNullTime(%s, %q)", d, layout(c.Type))
 		}
 		dest = append(dest, d)
 	}
@@ -239,6 +243,15 @@ func (w *writer) args(frag int) (sig, set string) {
 			set += fmt.Sprintf("rt.%s(s, %d, %s, %q)\n", call, p, name, v.Type.Range)
 			continue
 		}
+		if v.Type.Time != "" {
+			call := "SetTime"
+			if v.Null {
+				t, call = "*"+t, "SetNullTime"
+			}
+			sig += name + " " + t
+			set += fmt.Sprintf("rt.%s(s, %d, %s, %q)\n", call, p, name, layout(v.Type))
+			continue
+		}
 		switch {
 		case v.Type.Array && v.Null:
 			value = "rt.NullArray(" + name + ")"
@@ -253,6 +266,12 @@ func (w *writer) args(frag int) (sig, set string) {
 		set += fmt.Sprintf("s.Set(%d, %s)\n", p, value)
 	}
 	return sig, set
+}
+
+// layout returns the format of times stored as text, for package time.
+func layout(t schema.Type) string {
+	i := slices.IndexFunc(query.TimeFormats, func(f query.TimeFormat) bool { return f.SQL == t.Time })
+	return query.TimeFormats[i].Go
 }
 
 // argName turns org_id into orgID.

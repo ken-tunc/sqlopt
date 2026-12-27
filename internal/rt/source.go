@@ -23,6 +23,11 @@ var JSONSource []byte
 //go:embed range.go
 var RangeSource []byte
 
+// TimeSource is copied too if the database has times stored as text.
+//
+//go:embed time.go
+var TimeSource []byte
+
 // ReuseSource is copied too if statements are to be reused.
 //
 //go:embed reuse.go

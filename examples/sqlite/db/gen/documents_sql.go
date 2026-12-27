@@ -5,6 +5,7 @@ package gen
 import (
 	"context"
 	"github.com/ken-tunc/sqlopt/examples/sqlite/db/gen/internal/rt"
+	"time"
 )
 
 var querySearchDocs = &rt.Query{
@@ -161,11 +162,11 @@ func (q *SearchDocsQuery) Statuses(statuses string) {
 }
 
 // UpdatedBetween selects the fragment at documents.sql:11.
-func (q *SearchDocsQuery) UpdatedBetween(updatedFrom int64, updatedTo int64) {
+func (q *SearchDocsQuery) UpdatedBetween(updatedFrom time.Time, updatedTo time.Time) {
 	s := q.s
 	s.Select(4)
-	s.Set(4, updatedFrom)
-	s.Set(5, updatedTo)
+	rt.SetTime(s, 4, updatedFrom, "2006-01-02 15:04:05.000")
+	rt.SetTime(s, 5, updatedTo, "2006-01-02 15:04:05.000")
 }
 
 // Own selects the fragment at documents.sql:16.
@@ -212,10 +213,10 @@ func (q *SearchDocsQuery) InFolder(folderID FolderID) *SearchDocsInFolder {
 }
 
 // AddedSince selects the fragment at documents.sql:13.
-func (q *SearchDocsInFolder) AddedSince(since int64) {
+func (q *SearchDocsInFolder) AddedSince(since time.Time) {
 	s := q.s
 	s.Select(5)
-	s.Set(6, since)
+	rt.SetTime(s, 6, since, "2006-01-02 15:04:05.000")
 }
 
 // OrderBy adds sort keys. The first one is the most significant.
@@ -228,7 +229,7 @@ func (q *SearchDocsQuery) OrderBy(orders ...SearchDocsOrder) {
 // All runs the query and returns every row.
 func (q *SearchDocsQuery) All(ctx context.Context) ([]Document, error) {
 	return rt.All(ctx, q.s, func(r *Document) []any {
-		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, &r.DueAt, &r.UpdatedAt}
+		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, rt.ScanNullTime(&r.DueAt, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.UpdatedAt, "2006-01-02 15:04:05.000")}
 	})
 }
 
@@ -264,7 +265,7 @@ func (q *Queries) GetDoc(orgID OrgID, id DocumentID) *GetDocQuery {
 // One runs the query. It fails unless there is exactly one row.
 func (q *GetDocQuery) One(ctx context.Context) (Document, error) {
 	return rt.One(ctx, q.s, func(r *Document) []any {
-		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, &r.DueAt, &r.UpdatedAt}
+		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, rt.ScanNullTime(&r.DueAt, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.UpdatedAt, "2006-01-02 15:04:05.000")}
 	})
 }
 
@@ -298,14 +299,14 @@ type CreateDocQuery struct {
 }
 
 // CreateDoc starts the query at documents.sql:40.
-func (q *Queries) CreateDoc(orgID OrgID, ownerID UserID, title string, visibility string, dueAt *int64, now int64) *CreateDocQuery {
+func (q *Queries) CreateDoc(orgID OrgID, ownerID UserID, title string, visibility string, dueAt *time.Time, now time.Time) *CreateDocQuery {
 	s := rt.New(q.db, queryCreateDoc)
 	s.Set(0, orgID)
 	s.Set(1, ownerID)
 	s.Set(2, title)
 	s.Set(3, visibility)
-	s.Set(4, dueAt)
-	s.Set(5, now)
+	rt.SetNullTime(s, 4, dueAt, "2006-01-02 15:04:05.000")
+	rt.SetTime(s, 5, now, "2006-01-02 15:04:05.000")
 	h := &CreateDocQuery{s: s}
 	return h
 }
@@ -313,7 +314,7 @@ func (q *Queries) CreateDoc(orgID OrgID, ownerID UserID, title string, visibilit
 // One runs the query. It fails unless there is exactly one row.
 func (q *CreateDocQuery) One(ctx context.Context) (Document, error) {
 	return rt.One(ctx, q.s, func(r *Document) []any {
-		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, &r.DueAt, &r.UpdatedAt}
+		return []any{&r.ID, &r.OrgID, &r.OwnerID, &r.Title, &r.Status, &r.Visibility, rt.ScanNullTime(&r.DueAt, "2006-01-02 15:04:05.000"), rt.ScanTime(&r.UpdatedAt, "2006-01-02 15:04:05.000")}
 	})
 }
 
@@ -355,9 +356,9 @@ type UpdateDocQuery struct {
 }
 
 // UpdateDoc starts the query at documents.sql:45.
-func (q *Queries) UpdateDoc(now int64, orgID OrgID, id DocumentID) *UpdateDocQuery {
+func (q *Queries) UpdateDoc(now time.Time, orgID OrgID, id DocumentID) *UpdateDocQuery {
 	s := rt.New(q.db, queryUpdateDoc)
-	s.Set(2, now)
+	rt.SetTime(s, 2, now, "2006-01-02 15:04:05.000")
 	s.Set(3, orgID)
 	s.Set(4, id)
 	h := &UpdateDocQuery{s: s}
@@ -372,10 +373,10 @@ func (q *UpdateDocQuery) Title(title string) {
 }
 
 // DueAt selects the fragment at documents.sql:49.
-func (q *UpdateDocQuery) DueAt(dueAt *int64) {
+func (q *UpdateDocQuery) DueAt(dueAt *time.Time) {
 	s := q.s
 	s.Select(2)
-	s.Set(1, dueAt)
+	rt.SetNullTime(s, 1, dueAt, "2006-01-02 15:04:05.000")
 }
 
 // Exec runs the statement and returns the number of affected rows.
@@ -417,9 +418,9 @@ type ArchiveDocsQuery struct {
 }
 
 // ArchiveDocs starts the query at documents.sql:54.
-func (q *Queries) ArchiveDocs(now int64, orgID OrgID) *ArchiveDocsQuery {
+func (q *Queries) ArchiveDocs(now time.Time, orgID OrgID) *ArchiveDocsQuery {
 	s := rt.New(q.db, queryArchiveDocs)
-	s.Set(0, now)
+	rt.SetTime(s, 0, now, "2006-01-02 15:04:05.000")
 	s.Set(1, orgID)
 	h := &ArchiveDocsQuery{s: s}
 	return h
@@ -433,10 +434,10 @@ func (q *ArchiveDocsQuery) OwnedBy(ownerID UserID) {
 }
 
 // NotTouchedSince selects the fragment at documents.sql:59.
-func (q *ArchiveDocsQuery) NotTouchedSince(before int64) {
+func (q *ArchiveDocsQuery) NotTouchedSince(before time.Time) {
 	s := q.s
 	s.Select(2)
-	s.Set(3, before)
+	rt.SetTime(s, 3, before, "2006-01-02 15:04:05.000")
 }
 
 // Exec runs the statement and returns the number of affected rows.

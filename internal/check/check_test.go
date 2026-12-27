@@ -511,3 +511,35 @@ type documents struct {
 }
 
 func (d *documents) Catalog() *schema.Catalog { return d.cat }
+
+// TestTimes checks columns with times in text, and the hints for types that are not supported.
+func TestTimes(t *testing.T) {
+	stamp, day := schema.Type{DB: "text", Go: "time.Time", Time: "%Y-%m-%d %H:%M:%f"}, schema.Type{DB: "text", Go: "time.Time", Time: "%Y-%m-%d"}
+	old := catalog
+	defer func() { catalog = old }()
+	odd := point
+	odd.Hint = "use two numbers"
+	catalog = &schema.Catalog{Tables: []schema.Table{{Name: "events", Columns: []schema.Column{
+		column("events", "id", number, true), column("events", "at", stamp, true), column("events", "day", day, true), column("events", "note", text, true), column("events", "place", odd, true)}}}}
+	ids := []schema.Column{column("events", "id", number, true)}
+	for _, c := range []struct {
+		sql     string
+		params  int
+		columns []schema.Column
+		want    string
+	}{
+		{"SELECT id FROM events WHERE at = :a OR at < :a", 1, ids, ""},
+		{"SELECT id FROM events\nWHERE at = :a\nOR day = :a", 1, ids, "q.sql:5: Q: :a is used as a time in the format '%Y-%m-%d %H:%M:%f' and as a time in the format '%Y-%m-%d'; use two values"},
+		{"SELECT id FROM events WHERE at = :a OR note = :a", 1, ids, "and as text; use two values"},
+		{"SELECT id FROM events WHERE at = note", 0, ids, "a column with times in the format '%Y-%m-%d %H:%M:%f' is compared"},
+		{"SELECT id FROM events WHERE place = :a", 1, ids, ":a has type point, which is not supported; use two numbers"},
+		{"SELECT id FROM events WHERE id = CAST(:a AS point)", 1, ids, "not supported; cast it to another type"},
+		{"SELECT place FROM events", 0, []schema.Column{column("events", "place", odd, true)}, "column place has type point, which is not supported; use two numbers"},
+		{"SELECT place FROM events", 0, []schema.Column{column("events", "place", point, true)}, "not supported; leave it out or cast it"},
+	} {
+		f := &untyped{fake{params: make([]schema.Type, c.params), columns: c.columns}}
+		if _, err := run(t, f, "many", c.sql); (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.sql, err)
+		}
+	}
+}

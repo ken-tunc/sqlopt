@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,8 +165,8 @@ CREATE FUNCTION pick(anyelement, anyelement) RETURNS anyelement LANGUAGE sql AS 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(d.Params); got != "[{integer int32  false false } {email string  false false } {work string  false false }]" {
-		t.Error(got)
+	if want := []schema.Type{{DB: "integer", Go: "int32"}, {DB: "email", Go: "string"}, {DB: "work", Go: "string"}}; !slices.Equal(d.Params, want) {
+		t.Error(d.Params)
 	}
 	if _, err := s.Describe(ctx, "INSERT INTO a (mail) VALUES ($1) ON CONFLICT (id) DO NOTHING"); err == nil || !strings.Contains(err.Error(), "no unique or exclusion constraint") {
 		t.Error(err)

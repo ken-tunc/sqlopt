@@ -46,7 +46,7 @@ func (db *DB) Close() error { return db.pool.Close() }
 // Check prepares every query. Call it at startup: it fails if the database
 // does not have the schema this code was generated for.
 func (db *DB) Check(ctx context.Context) error {
-	return rt.Check(ctx, db.pool, []*rt.Query{queryAddRequired, queryAddOptional, queryFindRequired, queryCasts, queryCountEmpty, queryAddDocument, queryPutDocument, queryChangeDocument, queryFindDocument, querySetDocumentUnchecked, queryGetDocument})
+	return rt.Check(ctx, db.pool, []*rt.Query{queryAddRequired, queryAddOptional, queryFindRequired, queryCasts, queryCountEmpty, queryAddDocument, queryPutDocument, queryChangeDocument, queryFindDocument, querySetDocumentUnchecked, queryGetDocument, queryAddTime, queryChangeTime, queryFindTimes, queryRecent, queryAddDefault})
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back

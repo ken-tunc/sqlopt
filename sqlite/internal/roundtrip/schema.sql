@@ -47,3 +47,15 @@ CREATE TABLE documents (
   other_jsonb TEXT,
   plain TEXT
 );
+
+-- Times as text.
+CREATE TABLE times (
+  id INTEGER PRIMARY KEY,
+  a_time TEXT NOT NULL CHECK (a_time IS strftime('%Y-%m-%d %H:%M:%f', a_time)),
+  a_day TEXT NOT NULL CHECK (a_day IS strftime('%Y-%m-%d', a_day)),
+  other_time TEXT DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')) CHECK (other_time IS strftime('%Y-%m-%d %H:%M:%f', other_time)),
+  other_day TEXT CHECK (other_day IS strftime('%Y-%m-%d', other_day))
+) STRICT;
+
+CREATE VIEW recent AS SELECT id, a_time AS at, other_day FROM times;
+

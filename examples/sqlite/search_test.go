@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,10 +20,7 @@ import (
 
 var ctx = context.Background()
 
-// Times are in milliseconds.
-const hour = int64(time.Hour / time.Millisecond)
-
-var start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+var start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func open(t *testing.T) *gen.DB {
 	db, err := gen.Open(ctx, testdb.New(t, "db/schema.sql"))
@@ -56,11 +52,11 @@ type world struct {
 	docs   []gen.Document
 	users  []gen.UserID
 	shares map[share]bool
-	favs   map[favorite]int64
+	favs   map[favorite]time.Time
 }
 
-func seed(t *testing.T, db *gen.DB, r *rand.Rand, t0 int64) *world {
-	w := &world{shares: map[share]bool{}, favs: map[favorite]int64{}}
+func seed(t *testing.T, db *gen.DB, r *rand.Rand, t0 time.Time) *world {
+	w := &world{shares: map[share]bool{}, favs: map[favorite]time.Time{}}
 	statuses := []string{"draft", "published", "archived"}
 	err := db.Tx(ctx, func(tx *gen.Tx) error {
 		for _, name := range []string{"ann", "bob", "eve"} {
@@ -69,13 +65,13 @@ func seed(t *testing.T, db *gen.DB, r *rand.Rand, t0 int64) *world {
 		for i := 0; i < 80; i++ {
 			title := string([]byte{byte('a' + r.Intn(4)), byte('a' + r.Intn(4))})
 			vis := []string{"private", "org"}[r.Intn(2)]
-			var due *int64
+			var due *time.Time
 			if r.Intn(4) > 0 {
-				at := t0 + int64(r.Intn(5))*hour
+				at := t0.Add(time.Duration(r.Intn(5)) * time.Hour)
 				due = &at
 			}
 			d := must(tx.AddDoc(gen.OrgID(1+r.Intn(2)), w.users[r.Intn(3)], title, statuses[r.Intn(3)], vis,
-				due, t0+int64(r.Intn(5))*hour).One(ctx))
+				due, t0.Add(time.Duration(r.Intn(5))*time.Hour)).One(ctx))
 			w.docs = append(w.docs, d)
 			for _, u := range w.users {
 				if r.Intn(4) == 0 {
@@ -85,7 +81,7 @@ func seed(t *testing.T, db *gen.DB, r *rand.Rand, t0 int64) *world {
 			}
 			for f := gen.FolderID(1); f <= 2; f++ {
 				if r.Intn(2) == 0 {
-					at := t0 + int64(r.Intn(5))*hour
+					at := t0.Add(time.Duration(r.Intn(5)) * time.Hour)
 					must(tx.AddFavorite(f, d.ID, at).Exec(ctx))
 					w.favs[favorite{f, d.ID}] = at
 				}
@@ -117,7 +113,7 @@ func TestSearchAgainstModel(t *testing.T) {
 			org, viewer, folder := gen.OrgID(1+r.Intn(2)), w.users[r.Intn(3)], gen.FolderID(1+r.Intn(2))
 			ch := string([]byte{byte('a' + r.Intn(4))})
 			sts := []string{"draft", "archived"}[:1+r.Intn(2)]
-			from, to, since := t0+hour, t0+3*hour, t0+2*hour
+			from, to, since := t0.Add(time.Hour), t0.Add(3*time.Hour), t0.Add(2*time.Hour)
 			limit := int64(5 + r.Intn(100))
 
 			q := db.SearchDocs(org, viewer, limit)
@@ -172,7 +168,7 @@ func TestSearchAgainstModel(t *testing.T) {
 				case 0:
 					dir(q.Sort.Title, func(a, b gen.Document) int { return strings.Compare(a.Title, b.Title) })
 				case 1:
-					dir(q.Sort.UpdatedAt, func(a, b gen.Document) int { return cmp.Compare(a.UpdatedAt, b.UpdatedAt) })
+					dir(q.Sort.UpdatedAt, func(a, b gen.Document) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
 				case 2:
 					q.OrderBy(q.Sort.DueAt)
 					cmps = append(cmps, func(a, b gen.Document) int {
@@ -184,11 +180,11 @@ func TestSearchAgainstModel(t *testing.T) {
 						case b.DueAt == nil:
 							return -1
 						}
-						return cmp.Compare(*a.DueAt, *b.DueAt)
+						return a.DueAt.Compare(*b.DueAt)
 					})
 				case 3:
 					dir(in.Sort.AddedAt, func(a, b gen.Document) int {
-						return cmp.Compare(w.favs[favorite{folder, a.ID}], w.favs[favorite{folder, b.ID}])
+						return w.favs[favorite{folder, a.ID}].Compare(w.favs[favorite{folder, b.ID}])
 					})
 				}
 			}
@@ -200,8 +196,8 @@ func TestSearchAgainstModel(t *testing.T) {
 					(!inFolder || fav) &&
 					(!has(1) || strings.Contains(d.Title, ch)) &&
 					(!has(2) || slices.Contains(sts, d.Status)) &&
-					(!has(3) || d.UpdatedAt >= from && d.UpdatedAt <= to) &&
-					(!addedSince || at >= since) &&
+					(!has(3) || !d.UpdatedAt.Before(from) && !d.UpdatedAt.After(to)) &&
+					(!addedSince || !at.Before(since)) &&
 					(has(5) && d.OwnerID == viewer || has(6) && d.Visibility == "org" ||
 						has(7) && w.shares[share{d.ID, viewer}] || has(8))
 				if ok {
@@ -378,7 +374,7 @@ func TestDoesNotCompile(t *testing.T) {
 		"reach into the pool":      {`_ = db.pool`, "undefined"},
 		"condition as text":        {`q.TitleLike("a", "OR TRUE")`, "too many arguments"},
 		"column name as text":      {`q.OrderBy("title")`, "cannot use"},
-		"condition without JOIN":   {`q.AddedSince(1)`, "q.AddedSince undefined"},
+		"condition without JOIN":   {`q.AddedSince(time.Now())`, "q.AddedSince undefined"},
 		"sort without JOIN":        {`q.OrderBy(q.Sort.AddedAt.Desc())`, "AddedAt undefined"},
 		"sort key of other query":  {`q.OrderBy(db.Other)`, "undefined"},
 		"direction of fixed key":   {`q.OrderBy(q.Sort.DueAt.Desc())`, "undefined"},
@@ -394,7 +390,8 @@ func TestDoesNotCompile(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			out := build(t, `import ("github.com/ken-tunc/sqlopt/examples/sqlite/db/gen")
+			out := build(t, `import ("time"; "github.com/ken-tunc/sqlopt/examples/sqlite/db/gen")
+var _ = time.Now
 func f(db *gen.DB, org gen.OrgID, user gen.UserID, n int64) { q := db.SearchDocs(1, 2, 3); _ = q; `+c[0]+` }`)
 			if !strings.Contains(out, c[1]) {
 				t.Fatalf("want an error with %q, got:\n%s", c[1], out)

@@ -4,6 +4,7 @@ package gen
 
 import (
 	"github.com/ken-tunc/sqlopt/internal/testdoc"
+	"time"
 )
 
 // DocumentID is the type of these columns:
@@ -20,6 +21,11 @@ type OptionalID int64
 //
 //   - required.id
 type RequiredID int64
+
+// TimeID is the type of these columns:
+//
+//   - times.id
+type TimeID int64
 
 // Document is a row of documents.
 type Document struct {
@@ -51,6 +57,13 @@ type Optional struct {
 	ABool      *bool
 }
 
+// Recent is a row of recent.
+type Recent struct {
+	ID       *int64
+	At       *time.Time
+	OtherDay *time.Time
+}
+
 // Required is a row of required.
 type Required struct {
 	ID         RequiredID
@@ -69,4 +82,13 @@ type Required struct {
 	ABlob      []byte
 	ABoolean   bool
 	ABool      bool
+}
+
+// Time is a row of times.
+type Time struct {
+	ID        TimeID
+	ATime     time.Time
+	ADay      time.Time
+	OtherTime *time.Time
+	OtherDay  *time.Time
 }
