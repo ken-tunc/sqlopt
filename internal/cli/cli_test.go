@@ -391,7 +391,7 @@ replace (
 // part that also hands out connections.
 func TestDriver(t *testing.T) {
 	dir := project(t, map[string]string{
-		"sqlopt.json": config + `, "driver": {"name": "wrapped", "import": "example.com/wrap/driver"}, "allow_imports": ["example.com/core/ok"]}`,
+		"sqlopt.json": config + `, "driver": {"name": "wrapped", "import": "example.com/wrap/driver"}, "allow_imports": ["example.com/core/ok", "example.com/core/errs"]}`,
 		"go.mod": `module example.com/app
 
 go 1.27
@@ -415,11 +415,14 @@ replace (
 		"third/wrap/driver/y/y.go": "package y\n",
 		"third/wrap/other/x.go":    "package other\n\nimport _ \"example.com/core/names\"\n",
 		"third/core/go.mod":        "module example.com/core\n",
-		"third/core/open/x.go":     "package open\n\nimport (\n\t_ \"example.com/core/conns\"\n\t_ \"example.com/core/names\"\n)\n",
+		"third/core/open/x.go":     "package open\n\nimport (\n\t_ \"example.com/core/conns\"\n\t_ \"example.com/core/errs\"\n\t_ \"example.com/core/names\"\n)\n",
+		"third/core/errs/x.go":     "package errs\n\nimport _ \"database/sql/driver\"\n",
 		"third/core/conns/x.go":    "package conns\n\nimport _ \"database/sql/driver\"\n",
 		"third/core/names/x.go":    "package names\n",
 		"third/core/uuid/x.go":     "package uuid\n\nimport _ \"database/sql/driver\"\n",
 		"third/core/user/x.go":     "package user\n\nimport (\n\t_ \"os\"\n\t_ \"example.com/core/open\"\n)\n",
+		"third/core/both/x.go":     "package both\n\nimport (\n\t_ \"example.com/core/open\"\n\t_ \"example.com/core/user\"\n)\n",
+		"third/core/sql/x.go":      "package sql\n\nimport _ \"database/sql\"\n",
 		"third/core/deep/x.go":     "package deep\n\nimport _ \"example.com/core/user\"\n",
 		"third/core/ok/x.go":       "package ok\n\nimport _ \"example.com/core/open\"\n",
 		"a.go":                     "package app\n\nimport _ \"example.com/app/gen\"\n",
@@ -446,6 +449,8 @@ replace (
 		{"example.com/core/conns", "it is a part of the database driver;"},
 		{"example.com/core/user", "it uses the database driver through example.com/core/open;"},
 		{"example.com/core/deep", "it uses the database driver through example.com/core/user;"},
+		{"example.com/core/both", "it uses the database driver through example.com/core/open;"},
+		{"example.com/core/sql", "it uses database/sql;"},
 		{"example.com/core/names", ""},
 		{"example.com/core/uuid", ""},
 		{"example.com/core/ok", ""},
@@ -455,6 +460,31 @@ replace (
 		status, out := run("lint")
 		if c.want == "" && status != 0 || c.want != "" && (status != 1 || !strings.Contains(out, "import of "+c.path+" is not allowed") || !strings.Contains(out, c.want)) {
 			t.Errorf("%s: %d %s", c.path, status, out)
+		}
+	}
+	// A part of the driver that is allowed stays so next to an import that is examined.
+	put(t, dir, "x.go", "package app\n\nimport (\n\t_ \"example.com/core/errs\"\n\t_ \"example.com/core/names\"\n)\n")
+	if status, out := run("lint"); status != 0 {
+		t.Error(status, out)
+	}
+}
+
+// TestOwnDriver has the driver in the module of the application.
+func TestOwnDriver(t *testing.T) {
+	for _, c := range []struct {
+		allow string
+		want  int
+	}{{"", 1}, {`, "allow_imports": ["example.com/app/wrapped"]`, 0}} {
+		dir := project(t, map[string]string{
+			"sqlopt.json":    config + `, "driver": {"name": "wrapped", "import": "example.com/app/wrapped"}, "allow_dirs": ["wrapped"]` + c.allow + `}`,
+			"wrapped/x.go":   "package wrapped\n\nimport _ \"database/sql/driver\"\n",
+			"wrapped/y/y.go": "package y\n",
+			"a.go":           "package app\n\nimport (\n\t_ \"example.com/app/wrapped\"\n\t_ \"example.com/app/wrapped/y\"\n)\n",
+		})
+		var out bytes.Buffer
+		status := Main(ctx, fake{simple: true}, []string{"sqlopt-fake", "lint", filepath.Join(dir, "sqlopt.json")}, &out, &out)
+		if status != c.want || strings.Contains(out.String(), "import of example.com/app/wrapped is not allowed; it is the database driver") != (c.want == 1) || strings.Contains(out.String(), "wrapped/y") {
+			t.Errorf("%q: %d %s", c.allow, status, &out)
 		}
 	}
 }

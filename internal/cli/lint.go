@@ -61,6 +61,8 @@ func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 		switch {
 		case slices.Contains(never, im.path):
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; write the query in %s", im.at, im.path, cfg.Queries))
+		case im.path == cfg.Driver.Import && !slices.ContainsFunc(cfg.AllowImports, func(a string) bool { return within(im.path, a) }): // it can be in this module
+			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed; it is the database driver", im.at, im.path))
 		case im.path == cfg.Import || im.path == cfg.Import+"/"+gen.RangePackage || within(im.path, module) && inModule(root, strings.TrimPrefix(im.path, module)):
 		case slices.ContainsFunc(cfg.AllowImports, func(a string) bool { return within(im.path, a) }):
 		case within(im.path, driverModule) || within(im.path, cfg.Driver.Import):
@@ -74,7 +76,8 @@ func lint(cfg *Config, driverModule string, stdout io.Writer) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, im := range imports {
-		if why := reach[im.path]; why != "" {
+		// reach also has what those packages and the driver import, which can be allowed.
+		if why := reach[im.path]; why != "" && slices.Contains(outside, im.path) {
 			errs = append(errs, fmt.Errorf("%s: import of %s is not allowed: %s; if it is harmless, list it under allow_imports", im.at, im.path, why))
 		}
 	}
@@ -195,8 +198,10 @@ func reachSQL(root, driver string, pkgs []string) (map[string]string, error) {
 	}
 	parts := map[string]bool{driver: true} // the driver and everything it imports
 	for _, p := range slices.Backward(list) {
-		for _, im := range p.Imports {
-			parts[im] = parts[im] || parts[p.ImportPath]
+		if parts[p.ImportPath] {
+			for _, im := range p.Imports {
+				parts[im] = true
+			}
 		}
 	}
 	why := map[string]string{}
@@ -218,8 +223,7 @@ func reachSQL(root, driver string, pkgs []string) (map[string]string, error) {
 			}
 		}
 		switch {
-		case p.ImportPath == "database/sql":
-			reason = "it runs SQL"
+		case p.ImportPath == "database/sql": // lint never allows it, and it is no part of the driver
 		case p.Incomplete:
 			reason = "go list cannot load it"
 		case parts[p.ImportPath] && conns[p.ImportPath] && p.ImportPath != "database/sql/driver":

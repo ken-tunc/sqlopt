@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,13 +91,30 @@ func TestTransactions(t *testing.T) {
 	property.Transactions(t, db, "$")
 }
 
+// withPlugins sets the plugins of the wrapper, or leaves its default if there are
+// none. The DSN can have other settings already.
+func withPlugins(t *testing.T, dsn, plugins string) string {
+	t.Helper()
+	if plugins == "" {
+		return dsn
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("plugins", plugins)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // TestReadOnly checks that a write in a read-only transaction fails. With its
 // default plugins the wrapper takes that for a sign that the writer has changed. It
 // returns an error of its own and, if there is no cluster, gives up the connection.
 func TestReadOnly(t *testing.T) {
 	dsn := testdb.New(t, "schema.sql")
-	for _, plugins := range []string{"", "?plugins=none"} {
-		db, err := gen.Open(ctx, dsn+plugins)
+	for _, plugins := range []string{"", "none"} {
+		db, err := gen.Open(ctx, withPlugins(t, dsn, plugins))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +198,7 @@ func TestFailover(t *testing.T) {
 			t.Fatal(n, err)
 		}
 	}
-	wrapped := dsn + "?plugins=" + failoverCode
+	wrapped := withPlugins(t, dsn, failoverCode)
 
 	// Without sqlopt, to see that the plugin does what it should.
 	raw, err := sql.Open("awssql-pgx", wrapped)
