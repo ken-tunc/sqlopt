@@ -281,6 +281,14 @@ func TestTables(t *testing.T) {
 	}
 }
 
+func TestNoTables(t *testing.T) {
+	for _, ddl := range []string{"", "-- nothing yet"} {
+		if s := open(t, ddl); len(s.cat.Tables) != 0 {
+			t.Errorf("%q: %v", ddl, s.cat.Tables)
+		}
+	}
+}
+
 func TestOpen(t *testing.T) {
 	for ddl, want := range map[string]string{
 		"CREATE TABLE": "incomplete input",

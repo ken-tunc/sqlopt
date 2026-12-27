@@ -198,6 +198,20 @@ func TestSearchPath(t *testing.T) {
 	}
 }
 
+// TestNoTables opens schemas without tables. PostgreSQL still lists the keys of
+// its own tables.
+func TestNoTables(t *testing.T) {
+	for _, ddl := range []string{"", "-- nothing yet", "CREATE TYPE mood AS ENUM ('sad', 'ok');", "CREATE TABLE t ();"} {
+		s := open(t, ddl)
+		if len(s.cat.Tables) != 0 {
+			t.Errorf("%q: %v", ddl, s.cat.Tables)
+		}
+		if _, err := s.Describe(ctx, "SELECT 1 AS one"); err != nil {
+			t.Errorf("%q: %v", ddl, err)
+		}
+	}
+}
+
 // TestPartitions checks that partitions are not a way around require.
 func TestPartitions(t *testing.T) {
 	s := open(t, `CREATE TABLE ev (org int NOT NULL, id int) PARTITION BY LIST (org);
