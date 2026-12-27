@@ -32,9 +32,10 @@ type builtPackage struct {
 }
 
 // lintTx finds queries that run outside a transaction by mistake, that never run,
-// or whose errors are ignored. It needs types, so the code must compile, and sees only the files of this platform and
+// or whose errors are ignored, and packages that choose the tenant without being in
+// from. It needs types, so the code must compile, and sees only the files of this platform and
 // its build tags. It names the others on stdout if they could matter.
-func lintTx(cfg *Config, root string, skip map[string]bool, imports []goImport, stdout io.Writer) error {
+func lintTx(cfg *Config, root string, skip, from map[string]bool, imports []goImport, stdout io.Writer) error {
 	unread := map[string]bool{}
 	for _, im := range imports {
 		if im.path == cfg.Import {
@@ -63,7 +64,7 @@ func lintTx(cfg *Config, root string, skip map[string]bool, imports []goImport, 
 			continue
 		}
 		fset := token.NewFileSet()
-		found, files, err := findTx(cfg.Import, fset, p, pkgs)
+		found, files, err := findTx(cfg.Import, from[p.Dir], fset, p, pkgs)
 		if err != nil {
 			return errors.Join(append(errs, err)...)
 		}
@@ -117,8 +118,8 @@ func listPackages(root string) ([]*builtPackage, error) {
 	}
 }
 
-// findTx reads one package. It also returns the names of the files.
-func findTx(gen string, fset *token.FileSet, p *builtPackage, pkgs []*builtPackage) ([]txuse.Finding, []string, error) {
+// findTx reads one package. chooses tells that it may choose the tenant. It also returns the names of the files.
+func findTx(gen string, chooses bool, fset *token.FileSet, p *builtPackage, pkgs []*builtPackage) ([]txuse.Finding, []string, error) {
 	var names []string
 	var files []*ast.File
 	for _, name := range p.GoFiles {
@@ -152,6 +153,13 @@ func findTx(gen string, fset *token.FileSet, p *builtPackage, pkgs []*builtPacka
 		return nil, nil, fmt.Errorf("reading the types of %s: %w", p.ImportPath, err)
 	}
 	found := append(txuse.Find(gen, files, info), txuse.Forgotten(gen, files, info)...)
+	if !chooses {
+		for _, f := range txuse.Tenants(gen, files, info) {
+			if !strings.HasSuffix(fset.Position(f.Pos).Filename, "_test.go") { // tests may
+				found = append(found, f)
+			}
+		}
+	}
 	slices.SortStableFunc(found, func(a, b txuse.Finding) int { return int(a.Pos - b.Pos) })
 	return found, names, nil
 }

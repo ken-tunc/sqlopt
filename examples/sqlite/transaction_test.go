@@ -29,28 +29,28 @@ func locked(err error) bool {
 
 func TestReadOnly(t *testing.T) {
 	db := openWith(t, "")
-	add := func(q *gen.Queries) error {
+	add := func(q *gen.TenantQueries) error {
 		_, err := q.AddUser("ann").One(ctx)
 		return err
 	}
 	user := must(db.AddUser("ann").One(ctx)).ID
-	doc := must(db.CreateDoc(1, user, "x", "org", nil, start).One(ctx)).ID
-	title := func() string { return must(db.GetDoc(1, doc).One(ctx)).Title }
+	doc := must(db.ForTenant(1).CreateDoc(user, "x", "org", nil, start).One(ctx)).ID
+	title := func() string { return must(db.ForTenant(1).GetDoc(doc).One(ctx)).Title }
 	stop := errors.New("stop")
 	for _, level := range [][]gen.TxOption{nil, {gen.Immediate}, {gen.Exclusive}} {
 		options := append([]gen.TxOption{gen.ReadOnly}, level...)
-		rename := func(q *gen.Queries) error {
-			u := q.UpdateDoc(start, 1, doc)
+		rename := func(q *gen.TenantQueries) error {
+			u := q.UpdateDoc(start, doc)
 			u.Title("changed")
 			_, err := u.Exec(ctx)
 			return err
 		}
-		if err := db.Tx(ctx, func(tx *gen.Tx) error { return add(&tx.Queries) }, options...); err == nil {
+		if err := db.Tx(ctx, func(tx *gen.Tx) error { return add(&tx.ForTenant(1).TenantQueries) }, options...); err == nil {
 			t.Fatalf("%q: an INSERT was not refused", options)
 		}
 		// The caller cannot ignore the error and go on.
 		if err := db.Tx(ctx, func(tx *gen.Tx) error {
-			if rename(&tx.Queries) == nil {
+			if rename(&tx.ForTenant(1).TenantQueries) == nil {
 				t.Errorf("%q: an UPDATE was not refused", options)
 			}
 			return nil
@@ -73,7 +73,7 @@ func TestReadOnly(t *testing.T) {
 			"cancel": func() {
 				_ = db.Tx(cancelled, func(tx *gen.Tx) error {
 					cancel()
-					_, err := tx.AllDocs(1).All(cancelled)
+					_, err := tx.ForTenant(1).AllDocs().All(cancelled)
 					return err
 				}, options...)
 			},
@@ -81,7 +81,7 @@ func TestReadOnly(t *testing.T) {
 			end()
 			err := errors.New("not tried")
 			for wait := time.Now().Add(5 * time.Second); err != nil && time.Now().Before(wait); {
-				err = db.Tx(ctx, func(tx *gen.Tx) error { return add(&tx.Queries) })
+				err = db.Tx(ctx, func(tx *gen.Tx) error { return add(&tx.ForTenant(1).TenantQueries) })
 				if name != "cancel" || !locked(err) {
 					break // only after a cancellation, database/sql rolls back in the background
 				}
@@ -116,7 +116,7 @@ func TestLocks(t *testing.T) {
 	} {
 		db := openWith(t, c.settings)
 		// These run outside of the transaction on purpose.
-		read := func() error { _, err := db.AllDocs(1).All(ctx); return err }
+		read := func() error { _, err := db.ForTenant(1).AllDocs().All(ctx); return err }
 		write := func() error { _, err := db.AddUser("bob").One(ctx); return err }
 		if err := db.Tx(ctx, func(*gen.Tx) error {
 			for _, x := range []struct {
@@ -140,19 +140,19 @@ func TestLocks(t *testing.T) {
 func TestReadOnlySnapshot(t *testing.T) {
 	db := openWith(t, "&_pragma=journal_mode(wal)")
 	user := must(db.AddUser("ann").One(ctx)).ID
-	other := func() { must(db.CreateDoc(1, user, "x", "org", nil, start).One(ctx)) }
+	other := func() { must(db.ForTenant(1).CreateDoc(user, "x", "org", nil, start).One(ctx)) }
 	other()
 	if err := db.Tx(ctx, func(tx *gen.Tx) error {
-		before := len(must(tx.AllDocs(1).All(ctx)))
+		before := len(must(tx.ForTenant(1).AllDocs().All(ctx)))
 		other()
-		if after := len(must(tx.AllDocs(1).All(ctx))); before != 1 || after != 1 {
+		if after := len(must(tx.ForTenant(1).AllDocs().All(ctx))); before != 1 || after != 1 {
 			t.Errorf("%d documents, then %d", before, after)
 		}
 		return nil
 	}, gen.ReadOnly); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(must(db.AllDocs(1).All(ctx))); n != 2 {
+	if n := len(must(db.ForTenant(1).AllDocs().All(ctx))); n != 2 {
 		t.Errorf("%d documents", n)
 	}
 }
@@ -168,5 +168,42 @@ func TestBadOptions(t *testing.T) {
 		if err == nil {
 			t.Errorf("%q: no error", options)
 		}
+	}
+}
+
+// TestTenant keeps two tenants apart, alone and together in one transaction.
+func TestTenant(t *testing.T) {
+	db := open(t)
+	user := must(db.AddUser("ann").One(ctx)).ID
+	one, two := db.ForTenant(1), db.ForTenant(2)
+	var first, second gen.DocumentID
+	err := db.Tx(ctx, func(tx *gen.Tx) error {
+		first = must(tx.ForTenant(1).CreateDoc(user, "first", "org", nil, time.Time{}).One(ctx)).ID
+		second = must(tx.ForTenant(2).CreateDoc(user, "second", "org", nil, time.Time{}).One(ctx)).ID
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop")
+	err = one.Tx(ctx, func(tx *gen.TenantTx) error {
+		if got := must(tx.GetDoc(first).One(ctx)); got.OrgID != 1 || got.Title != "first" {
+			t.Errorf("%+v", got)
+		}
+		if _, err := tx.GetDoc(second).One(ctx); !errors.Is(err, gen.ErrNoRows) {
+			t.Errorf("a document of another tenant: %v", err)
+		}
+		must(tx.CreateDoc(user, "x", "org", nil, time.Time{}).One(ctx))
+		return stop
+	})
+	if err != stop {
+		t.Fatal(err)
+	}
+	if n, m := len(must(one.AllDocs().All(ctx))), len(must(two.AllDocs().All(ctx))); n != 1 || m != 1 {
+		t.Errorf("%d and %d documents, want one each", n, m)
+	}
+	// A lost ID is not a tenant without documents.
+	if _, err := db.ForTenant(0).AllDocs().All(ctx); err == nil || errors.Is(err, gen.ErrNoRows) {
+		t.Errorf("no tenant: %v", err)
 	}
 }

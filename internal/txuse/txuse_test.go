@@ -57,6 +57,13 @@ func (db *DB) Check() error { return nil }
 type TxOption string
 const ReadOnly TxOption = "ReadOnly"
 func (db *DB) Tx(fn func(*Tx) error, options ...TxOption) error { return fn(&Tx{Queries{conn("tx")}}) }
+type TenantQueries struct{ Queries; tenant int }
+type TenantDB struct{ TenantQueries; pool int }
+type TenantTx struct{ TenantQueries }
+func (q *TenantQueries) Doc() *GetQuery { return q.Get(1) }
+func (db *DB) ForTenant(t int) *TenantDB { return &TenantDB{TenantQueries{db.Queries, t}, 0} }
+func (tx *Tx) ForTenant(t int) *TenantTx { return &TenantTx{TenantQueries{tx.Queries, t}} }
+func (db *TenantDB) Tx(fn func(*TenantTx) error) error { return fn(nil) }
 func Open() *DB { return &DB{Queries{conn("db")}, 0} }
 
 var Log []string

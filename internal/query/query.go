@@ -14,6 +14,8 @@ type Options struct {
 	// Require maps a table to the column that every use of it must compare
 	// with a value. Tables are named without a schema; case does not matter.
 	Require map[string]string
+	// Aliases are other names of these columns that the schema does not show: rowid.
+	Aliases map[string][]string
 	// Through maps a table without such a column to the foreign key that leads to
 	// its parent. Every use must be tied to a use of the parent.
 	Through map[string]schema.Link
@@ -44,7 +46,7 @@ type Fragment struct {
 
 // Parse reads a file and checks the rules of SPEC.md that need no database.
 func Parse(file, src string, o Options) ([]*Query, error) {
-	req := listed{require: map[string]string{}, through: map[string]schema.Link{}, guarded: map[string]bool{}}
+	req := listed{require: map[string]string{}, aliases: map[string][]string{}, through: map[string]schema.Link{}, guarded: map[string]bool{}}
 	for table, column := range o.Require {
 		if strings.Contains(table, ".") {
 			return nil, fmt.Errorf("require: write %q without the schema; it applies to every schema", table)
@@ -54,6 +56,9 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 			return nil, fmt.Errorf("require: %q is listed twice with different columns; case does not matter", table)
 		}
 		req.require[table] = column
+	}
+	for table, names := range o.Aliases {
+		req.aliases[strings.ToLower(table)] = names
 	}
 	for table, link := range o.Through {
 		req.through[strings.ToLower(table)] = link
@@ -81,6 +86,7 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 			func() error { return c.required(req) },
 			func() error { return c.upserts(req) },
 			func() error { return c.children(req) },
+			func() error { return c.tenants(req) },
 			c.guardWrites,
 			c.findFilters, // after required
 		} {
@@ -96,6 +102,10 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 	}
 	return qs, nil
 }
+
+// Tenant returns the index in Params of the value that names the tenant, or -1. It is
+// the only one that is compared with columns listed under Require or stored there.
+func (q *Query) Tenant() int { return q.c.only }
 
 // Filters returns lists of fragments. The query shows everything unless at least
 // one of each list is selected.

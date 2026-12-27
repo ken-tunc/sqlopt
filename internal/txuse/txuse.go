@@ -1,7 +1,8 @@
 // Package txuse finds wrong uses of the generated queries that compile. Find is
 // about queries that run outside a transaction, although they are written inside
 // one: DB and Tx have the same query methods. Forgotten is about queries that
-// never run, and errors that nobody looks at.
+// never run, and errors that nobody looks at. Tenants is about code that chooses the
+// tenant.
 package txuse
 
 import (
@@ -17,7 +18,7 @@ type Finding struct {
 	Msg string
 }
 
-// Find reads every function that has a parameter of type *Tx, which includes
+// Find reads every function that has a parameter of type *Tx or *TenantTx, which includes
 // the callbacks of DB.Tx, and reports what is not bound to that transaction.
 // The generated package has the import path gen.
 func Find(gen string, files []*ast.File, info *types.Info) []Finding {
@@ -71,7 +72,8 @@ func (c *checker) isTx(t types.Type) bool {
 	if p, ok := types.Unalias(t).(*types.Pointer); ok {
 		t = p.Elem()
 	}
-	return c.generated(t) == "Tx"
+	name := c.generated(t)
+	return name == "Tx" || name == "TenantTx"
 }
 
 // visit reports the innermost expressions below n that are not bound to the
@@ -235,7 +237,7 @@ func canHold(t types.Type, seen []types.Type) bool {
 func (c *checker) kind(t types.Type, seen []types.Type) kind {
 	switch c.generated(t) {
 	case "":
-	case "DB":
+	case "DB", "TenantDB":
 		return pool
 	default:
 		if c.runs(t, nil) {

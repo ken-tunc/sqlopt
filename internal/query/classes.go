@@ -11,6 +11,7 @@ import (
 // tables are in small letters.
 type listed struct {
 	require map[string]string
+	aliases map[string][]string // other names of those columns
 	through map[string]schema.Link
 	guarded map[string]bool // the database alone chooses the rows
 }
@@ -96,41 +97,164 @@ func (c *compiler) subtotals(a *arm) bool {
 	return false
 }
 
+// table returns the table that a writes to, or "".
+func (a *arm) table() string {
+	if a.kind == "update" {
+		return a.refs[0].table
+	}
+	return a.target
+}
+
+// changed returns the token in a SET of a that names one of the columns, or 0.
+func (c *compiler) changed(a *arm, columns ...string) int {
+	for _, cl := range c.clauses(a.lo, a.hi) {
+		if cl.kw != "set" {
+			continue
+		}
+		for _, it := range c.splitComma(cl.body, cl.hi) {
+			for i, t := range c.toks[it.lo:it.hi] {
+				if t.text == "=" {
+					break
+				}
+				if slices.Contains(columns, t.id) {
+					return it.lo + i
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// inserted returns the rows of an INSERT ... VALUES. list tells that the new rows
+// come from the select list of a instead.
+func (c *compiler) inserted(a *arm) (rows []boolItem, list bool) {
+	for _, cl := range c.clauses(a.lo, a.hi) {
+		if cl.kw != "insert" {
+			continue
+		}
+		for i := range c.top(cl.body, cl.hi) {
+			if c.word(i, "values") {
+				return c.splitComma(i+1, cl.hi), false
+			}
+		}
+	}
+	return nil, true
+}
+
+// tenants checks that a query is about one tenant: there is only one value for the
+// columns listed under require, and what is written to them is that value too.
+func (c *compiler) tenants(l listed) error {
+	for _, a := range c.arms {
+		table := a.table()
+		col := l.require[strings.ToLower(table)]
+		if col == "" {
+			continue
+		}
+		aliases := l.aliases[strings.ToLower(table)]
+		if i := c.changed(a, append([]string{col}, aliases...)...); i != 0 {
+			return c.fail(i, "%s.%s cannot be changed: the row would belong to another tenant (it is listed under require)", table, col)
+		}
+		if a.kind == "update" {
+			continue
+		}
+		if len(a.columns) == 0 {
+			return c.fail(a.lo, "name the columns of %s, so that its tenant can be found (it is listed under require)", table)
+		}
+		for _, name := range a.columns {
+			if slices.Contains(aliases, name) {
+				return c.fail(a.lo, "%s is another name of %s.%s; write only that (it is listed under require)", name, table, col)
+			}
+		}
+		k := slices.Index(a.columns, col)
+		if k < 0 {
+			continue // the default of the column, such as the number of a new tenant
+		}
+		rows, list := c.inserted(a)
+		fine := true
+		if list {
+			fine = c.tenantItem(l, a, k)
+		}
+		for _, row := range rows {
+			items := c.splitComma(row.lo+1, c.match[row.lo])
+			fine = fine && k < len(items) && c.tenantValue(items[k].span)
+		}
+		if !fine {
+			return c.fail(a.lo, "%s.%s must be a :param, which is the tenant (it is listed under require)", table, col)
+		}
+	}
+	for i, t := range c.toks {
+		if t.kind != tParam || !c.tenant[t.id] {
+			continue
+		}
+		p := c.index[t.id]
+		if c.only >= 0 && c.only != p {
+			return c.fail(i, "the query is about two tenants, :%s and :%s; write a query for each, and run them in one transaction if they belong together", c.names[c.only], c.names[p])
+		}
+		c.only = p
+	}
+	return nil
+}
+
+// tenantItem reports whether item k of the select list of a is the tenant: the
+// value, or the listed column of a relation, which required has compared with it.
+func (c *compiler) tenantItem(l listed, a *arm, k int) bool {
+	items := c.splitComma(a.list.lo, a.list.hi)
+	if k >= len(items) || slices.ContainsFunc(items[:k], func(it boolItem) bool { return c.toks[it.hi-1].text == "*" }) {
+		return false // d.* is any number of columns
+	}
+	s := items[k].span
+	if c.word(s.hi-2, "as") {
+		s.hi -= 2
+	}
+	if c.tenantValue(s) {
+		return true
+	}
+	if s.hi-s.lo != 3 || !c.punct(s.lo+1, ".") || c.aggregates(a) || c.subtotals(a) {
+		return false
+	}
+	i := slices.IndexFunc(a.refs, func(r *tableRef) bool { return r.alias == c.id(s.lo) })
+	if i < 0 || a.refs[i].nullable {
+		return false
+	}
+	col := l.require[strings.ToLower(a.refs[i].table)]
+	return col != "" && col == c.id(s.lo+2)
+}
+
+// exact are the types for which a CAST gives the same value or an error, as long as
+// the column has the same Go type, which package check makes sure of.
+var exact = set("int", "integer", "bigint", "smallint", "int2", "int4", "int8", "text", "varchar", "uuid")
+
+// tenantValue reports whether s is one :param, maybe with a CAST, and takes it for
+// the tenant then.
+func (c *compiler) tenantValue(s span) bool {
+	if in, ok := c.call("cast", s.lo, s.hi); ok {
+		value, typ := c.castType(in)
+		if !exact[strings.ToLower(typ)] {
+			return false
+		}
+		s = value
+	} else if s.hi-s.lo == 3 && c.toks[s.lo+1].text == "::" && exact[c.toks[s.lo+2].id] {
+		s.hi = s.lo + 1
+	}
+	if !c.value(s.lo, s.hi) {
+		return false
+	}
+	c.tenant[c.toks[s.lo].id] = true
+	return true
+}
+
 // children checks what is written to tables listed under through. The link of a
 // new row must come from a parent, which required has checked: a value could name
 // the parent of another tenant. An existing link stays as it is.
 func (c *compiler) children(l listed) error {
 	for _, a := range c.arms {
-		table := a.target
-		if a.kind == "update" {
-			table = a.refs[0].table
-		}
+		table := a.table()
 		link := l.through[strings.ToLower(table)]
 		if link.Column == "" {
 			continue
 		}
-		var rows []boolItem // of VALUES
-		list := true
-		for _, cl := range c.clauses(a.lo, a.hi) {
-			switch cl.kw {
-			case "set":
-				for _, it := range c.splitComma(cl.body, cl.hi) {
-					for i, t := range c.toks[it.lo:it.hi] {
-						if t.text == "=" {
-							break
-						}
-						if t.id == link.Column || slices.Contains(link.Aliases, t.id) {
-							return c.fail(it.lo+i, "%s.%s cannot be changed: the row could get a parent of another tenant (it is listed under through)", table, link.Column)
-						}
-					}
-				}
-			case "insert":
-				for i := range c.top(cl.body, cl.hi) {
-					if c.word(i, "values") {
-						list, rows = false, c.splitComma(i+1, cl.hi)
-					}
-				}
-			}
+		if i := c.changed(a, append([]string{link.Column}, link.Aliases...)...); i != 0 {
+			return c.fail(i, "%s.%s cannot be changed: the row could get a parent of another tenant (it is listed under through)", table, link.Column)
 		}
 		if a.kind == "update" {
 			continue
@@ -144,6 +268,7 @@ func (c *compiler) children(l listed) error {
 		parent, ref, _ := strings.Cut(link.Key, ".")
 		key := schema.Key(strings.ToLower(parent), ref)
 		k := slices.Index(a.columns, link.Column)
+		rows, list := c.inserted(a)
 		fine := k >= 0
 		switch {
 		case !fine:

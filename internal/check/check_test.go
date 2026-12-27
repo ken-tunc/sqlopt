@@ -209,6 +209,24 @@ WHERE d.org = :org AND d.owner = :a AND d.id = :b AND d.owner = ANY(:c) AND d.id
 	}
 }
 
+// TestTenantType checks that a CAST cannot give the tenant another type than that
+// of its column.
+func TestTenantType(t *testing.T) {
+	const sql = "INSERT INTO docs (org) VALUES (CAST(:org AS int))"
+	small := schema.Type{DB: "integer", Go: "int32"}
+	list := number
+	list.Array = true
+	for _, p := range []schema.Type{small, list} {
+		_, err := run(t, &fake{params: []schema.Type{p}}, "exec", sql)
+		if want := ":org is the tenant, but it is " + p.DB + " here, and docs.org is " + number.DB + "; write CAST(:org AS " + number.DB + ")"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %s", err, want)
+		}
+	}
+	if _, err := run(t, &fake{params: []schema.Type{number}}, "exec", sql); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestUnconnected(t *testing.T) {
 	qs, err := query.Parse("q.sql", "-- name: Q :many\nSELECT u.id FROM users u, people p", query.Options{})
 	if err != nil {

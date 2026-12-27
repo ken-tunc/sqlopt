@@ -39,6 +39,9 @@ type Config struct {
 	// the table it belongs to. Shared lists tables that belong to no tenant.
 	Through map[string]string `json:"through"`
 	Shared  []string          `json:"shared"`
+	// TenantFrom lists the directories of the packages that may choose the tenant
+	// with ForTenant. Those below them are not included.
+	TenantFrom []string `json:"tenant_from"`
 	// Types maps table.column to the name of a Go type, for keys without a
 	// foreign key.
 	Types map[string]string `json:"types"`
@@ -88,8 +91,9 @@ const usage = `usage: %s gen|check|lint [sqlopt.json]
 
   gen    check the queries against the database and write the Go code
   check  do the same, but only compare the code with what is there; also lint
-  lint   find imports with which Go code could run SQL itself, and queries that
-         run outside a transaction although they are written inside one
+  lint   find imports with which Go code could run SQL itself, queries that run
+         outside a transaction although they are written inside one, and packages
+         that choose the tenant without being listed for it
 `
 
 // Main runs the command and returns the exit status.
@@ -150,12 +154,21 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 	if err != nil {
 		return nil, err
 	}
-	for table, column := range cfg.Require {
+	tenant, first := "", ""
+	for _, table := range slices.Sorted(maps.Keys(cfg.Require)) {
+		column := cfg.Require[table]
 		if cat.Column(table, column) == nil {
 			return nil, fmt.Errorf("require: no column %s.%s in the schema", table, column)
 		}
-		if ids[schema.Key(table, column)] == "" {
+		id := ids[schema.Key(table, column)]
+		if id == "" {
 			return nil, fmt.Errorf("require: %s.%s has no Go type of its own, so another value could be passed by mistake; add a foreign key, or an entry under \"types\"", table, column)
+		}
+		if tenant != "" && id != tenant {
+			return nil, fmt.Errorf("require: %s is %s and %s.%s is %s, but there can be only one kind of tenant; name one type for both under \"types\" if they are the same", first, tenant, table, column, id)
+		}
+		if tenant == "" {
+			tenant, first = id, schema.Key(table, column)
 		}
 	}
 	classes, err := schema.FindClasses(cat, cfg.Require, cfg.Through, cfg.Shared)
@@ -171,6 +184,7 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 	}
 	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: cfg.Driver.Name, DriverPkg: cfg.Driver.Import, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids, Docs: docs}
 	in.TxOptions = d.TxOptions()
+	in.Tenant = tenant
 	in.Reuse = d.ReuseStatements()
 	for _, name := range slices.Sorted(maps.Keys(classes.Guarded)) {
 		in.Guarded = append(in.Guarded, cat.Table(name).Path)
@@ -187,7 +201,7 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 		if err != nil {
 			return nil, err
 		}
-		qs, err := query.Parse(f, string(src), query.Options{Lex: d.Lex(), Require: classes.Require, Through: classes.Through, Guarded: classes.Guarded})
+		qs, err := query.Parse(f, string(src), query.Options{Lex: d.Lex(), Require: classes.Require, Aliases: classes.Aliases, Through: classes.Through, Guarded: classes.Guarded})
 		if err != nil {
 			errs = append(errs, err)
 		}

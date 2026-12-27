@@ -70,19 +70,19 @@ func seed(t *testing.T, db *gen.DB, r *rand.Rand, t0 time.Time) *world {
 				at := t0.Add(time.Duration(r.Intn(5)) * time.Hour)
 				due = &at
 			}
-			d := must(tx.AddDoc(gen.OrgID(1+r.Intn(2)), w.users[r.Intn(3)], title, statuses[r.Intn(3)], vis,
+			d := must(tx.ForTenant(gen.OrgID(1+r.Intn(2))).AddDoc(w.users[r.Intn(3)], title, statuses[r.Intn(3)], vis,
 				due, t0.Add(time.Duration(r.Intn(5))*time.Hour)).One(ctx))
 			w.docs = append(w.docs, d)
 			for _, u := range w.users {
 				if r.Intn(4) == 0 {
-					must(tx.AddShare(d.OrgID, d.ID, u).Exec(ctx))
+					must(tx.ForTenant(d.OrgID).AddShare(d.ID, u).Exec(ctx))
 					w.shares[share{d.ID, u}] = true
 				}
 			}
 			for f := gen.FolderID(1); f <= 2; f++ {
 				if r.Intn(2) == 0 {
 					at := t0.Add(time.Duration(r.Intn(5)) * time.Hour)
-					must(tx.AddFavorite(f, d.OrgID, d.ID, at).Exec(ctx))
+					must(tx.ForTenant(d.OrgID).AddFavorite(f, d.ID, at).Exec(ctx))
 					w.favs[favorite{f, d.ID}] = at
 				}
 			}
@@ -116,7 +116,7 @@ func TestSearchAgainstModel(t *testing.T) {
 			from, to, since := t0.Add(time.Hour), t0.Add(3*time.Hour), t0.Add(2*time.Hour)
 			limit := int64(5 + r.Intn(100))
 
-			q := db.SearchDocs(org, viewer, limit)
+			q := db.ForTenant(org).SearchDocs(viewer, limit)
 			var in *gen.SearchDocsInFolder
 			if inFolder {
 				in = q.InFolder(folder)
@@ -250,7 +250,7 @@ func TestSafety(t *testing.T) {
 	w := seed(t, db, rand.New(rand.NewSource(2)), start)
 
 	t.Run("no permission selected gives no rows", func(t *testing.T) {
-		q := db.SearchDocs(1, 1, 100)
+		q := db.ForTenant(1).SearchDocs(1, 100)
 		q.Everything()
 		if got := must(q.All(ctx)); len(got) != 0 {
 			t.Fatalf("%d rows", len(got))
@@ -258,7 +258,7 @@ func TestSafety(t *testing.T) {
 	})
 	t.Run("a forgotten filter archives nothing", func(t *testing.T) {
 		archived := func() (n int) {
-			for _, d := range must(db.AllDocs(1).All(ctx)) {
+			for _, d := range must(db.ForTenant(1).AllDocs().All(ctx)) {
 				if d.Status == "archived" {
 					n++
 				}
@@ -266,7 +266,7 @@ func TestSafety(t *testing.T) {
 			return n
 		}
 		before := archived()
-		if n, err := db.ArchiveDocs(start, 1).Exec(ctx); err == nil || !strings.Contains(err.Error(), "select one of OwnedBy, NotTouchedSince") {
+		if n, err := db.ForTenant(1).ArchiveDocs(start).Exec(ctx); err == nil || !strings.Contains(err.Error(), "select one of OwnedBy, NotTouchedSince") {
 			t.Fatalf("%d rows, %v", n, err)
 		}
 		if after := archived(); after != before {
@@ -274,13 +274,13 @@ func TestSafety(t *testing.T) {
 		}
 	})
 	t.Run("values are never SQL", func(t *testing.T) {
-		q := db.SearchDocs(1, 1, 100)
+		q := db.ForTenant(1).SearchDocs(1, 100)
 		q.Everyone()
 		q.TitleLike("' OR TRUE; DROP TABLE documents; --")
 		if got := must(q.All(ctx)); len(got) != 0 {
 			t.Fatalf("%d rows", len(got))
 		}
-		if len(must(db.AllDocs(1).All(ctx)))+len(must(db.AllDocs(2).All(ctx))) != len(w.docs) {
+		if len(must(db.ForTenant(1).AllDocs().All(ctx)))+len(must(db.ForTenant(2).AllDocs().All(ctx))) != len(w.docs) {
 			t.Fatal("documents changed")
 		}
 	})
@@ -291,19 +291,19 @@ func TestSafety(t *testing.T) {
 			}
 		})
 	}
-	q := db.SearchDocs(1, 1, 100)
+	q := db.ForTenant(1).SearchDocs(1, 100)
 	q.OrderBy(q.Sort.Title.Asc(), q.Sort.Title.Desc())
 	bad("same key twice", "chosen twice", q)
-	q = db.SearchDocs(1, 1, 100)
+	q = db.ForTenant(1).SearchDocs(1, 100)
 	q.TitleLike("a")
 	q.TitleLike("b")
 	bad("same fragment twice", "selected twice", q)
-	q = db.SearchDocs(1, 1, 100)
+	q = db.ForTenant(1).SearchDocs(1, 100)
 	q.OrderBy(func(other *gen.SearchDocsQuery) gen.SearchDocsOrder {
 		return other.InFolder(1).Sort.AddedAt.Desc()
-	}(db.SearchDocs(1, 1, 100)))
+	}(db.ForTenant(1).SearchDocs(1, 100)))
 	bad("sort key of another query", "another query", q)
-	q = db.SearchDocs(1, 1, 100)
+	q = db.ForTenant(1).SearchDocs(1, 100)
 	q.OrderBy(gen.SearchDocsOrder{})
 	bad("empty sort key", "empty", q)
 	bad("empty query", "constructor", &gen.SearchDocsQuery{})
@@ -316,22 +316,22 @@ func TestSafety(t *testing.T) {
 		new(gen.SearchDocsInFolder).AddedSince(start)
 	})
 	t.Run("one", func(t *testing.T) {
-		if _, err := db.GetDoc(1, -1).One(ctx); !errors.Is(err, gen.ErrNoRows) {
+		if _, err := db.ForTenant(1).GetDoc(-1).One(ctx); !errors.Is(err, gen.ErrNoRows) {
 			t.Fatal(err)
 		}
 	})
 	t.Run("rollback", func(t *testing.T) {
-		before := len(must(db.AllDocs(1).All(ctx)))
+		before := len(must(db.ForTenant(1).AllDocs().All(ctx)))
 		_ = db.Tx(ctx, func(tx *gen.Tx) error {
-			must(tx.CreateDoc(1, w.users[0], "x", "org", nil, start).One(ctx))
+			must(tx.ForTenant(1).CreateDoc(w.users[0], "x", "org", nil, start).One(ctx))
 			return errors.New("stop")
 		})
-		if after := len(must(db.AllDocs(1).All(ctx))); after != before {
+		if after := len(must(db.ForTenant(1).AllDocs().All(ctx))); after != before {
 			t.Fatal("not rolled back")
 		}
 	})
 	t.Run("counts", func(t *testing.T) {
-		for _, c := range must(db.CountByStatus(1).All(ctx)) {
+		for _, c := range must(db.ForTenant(1).CountByStatus().All(ctx)) {
 			if c.Total == 0 {
 				t.Fatal(c)
 			}
@@ -345,8 +345,8 @@ func TestSearchApp(t *testing.T) {
 	db := open(t)
 	w := seed(t, db, rand.New(rand.NewSource(3)), start)
 	for _, user := range w.users {
-		mine := len(must(Search(ctx, db, Viewer{Org: 1, ID: user}, Filter{})))
-		all := len(must(Search(ctx, db, Viewer{Org: 1, ID: user, Admin: true}, Filter{})))
+		mine := len(must(Search(ctx, db.ForTenant(1), Viewer{ID: user}, Filter{})))
+		all := len(must(Search(ctx, db.ForTenant(1), Viewer{ID: user, Admin: true}, Filter{})))
 		if mine == 0 || mine >= all {
 			t.Fatalf("%d of %d documents", mine, all)
 		}
@@ -357,25 +357,25 @@ func TestUpdate(t *testing.T) {
 	db := open(t)
 	w := seed(t, db, rand.New(rand.NewSource(4)), start)
 	d := w.docs[0]
-	if _, err := db.UpdateDoc(start, d.OrgID, d.ID).Exec(ctx); err != nil {
+	if _, err := db.ForTenant(d.OrgID).UpdateDoc(start, d.ID).Exec(ctx); err != nil {
 		t.Fatal(err) // updated_at is always set
 	}
-	q := db.UpdateDoc(start, d.OrgID, d.ID)
+	q := db.ForTenant(d.OrgID).UpdateDoc(start, d.ID)
 	q.Title("new")
 	q.DueAt(nil)
 	if n := must(q.Exec(ctx)); n != 1 {
 		t.Fatalf("%d rows", n)
 	}
-	if got := must(db.GetDoc(d.OrgID, d.ID).One(ctx)); got.Title != "new" || got.DueAt != nil {
+	if got := must(db.ForTenant(d.OrgID).GetDoc(d.ID).One(ctx)); got.Title != "new" || got.DueAt != nil {
 		t.Fatalf("%+v", got)
 	}
-	other := db.UpdateDoc(start, 3-d.OrgID, d.ID)
+	other := db.ForTenant(3-d.OrgID).UpdateDoc(start, d.ID)
 	other.Title("stolen")
 	if n := must(other.Exec(ctx)); n != 0 {
 		t.Fatal("changed a document of another organization")
 	}
 	// The schema is STRICT, and foreign keys are on.
-	if _, err := db.CreateDoc(1, -1, "x", "org", nil, start).One(ctx); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+	if _, err := db.ForTenant(1).CreateDoc(-1, "x", "org", nil, start).One(ctx); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
 		t.Fatal(err)
 	}
 }
@@ -407,10 +407,14 @@ func TestDoesNotCompile(t *testing.T) {
 		"sort key of other query":  {`q.OrderBy(db.Other)`, "undefined"},
 		"direction of fixed key":   {`q.OrderBy(q.Sort.DueAt.Desc())`, "undefined"},
 		"key without direction":    {`q.OrderBy(q.Sort.Title)`, "cannot use"},
-		"swapped keys":             {`db.SearchDocs(user, org, 3)`, "cannot use user"},
-		"key as a number":          {`db.SearchDocs(n, user, 3)`, "cannot use n"},
-		"key of another table":     {`db.GetDoc(org, user)`, "cannot use user"},
-		"forgotten required value": {`db.SearchDocs(1, 2)`, "not enough arguments"},
+		"swapped keys":             {`db.ForTenant(user).SearchDocs(org, 3)`, "cannot use user"},
+		"key as a number":          {`db.ForTenant(n).SearchDocs(user, 3)`, "cannot use n"},
+		"key of another table":     {`db.ForTenant(org).GetDoc(user)`, "cannot use user"},
+		"forgotten required value": {`db.ForTenant(1).SearchDocs(2)`, "not enough arguments"},
+		"query without a tenant":   {`db.GetDoc(1)`, "db.GetDoc undefined"},
+		"tenant of the caller":     {`db.ForTenant(1).GetDoc(2, 1)`, "too many arguments"},
+		"change of the tenant":     {`db.ForTenant(1).ForTenant(2)`, "ForTenant undefined"},
+		"tenant in a transaction":  {`db.ForTenant(1).Tx(nil, func(tx *gen.TenantTx) error { tx.ForTenant(2); return nil })`, "ForTenant undefined"},
 		"option of database/sql":   {`db.Tx(nil, nil, &sql.TxOptions{ReadOnly: true})`, "undefined: sql"},
 		"option as a flag":         {`db.Tx(nil, nil, true)`, "cannot use true"},
 		"option of PostgreSQL":     {`db.Tx(nil, nil, gen.RepeatableRead)`, "undefined: gen.RepeatableRead"},
@@ -420,7 +424,7 @@ func TestDoesNotCompile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			out := build(t, `import ("time"; "github.com/ken-tunc/sqlopt/examples/sqlite/db/gen")
 var _ = time.Now
-func f(db *gen.DB, org gen.OrgID, user gen.UserID, n int64) { q := db.SearchDocs(1, 2, 3); _ = q; `+c[0]+` }`)
+func f(db *gen.DB, org gen.OrgID, user gen.UserID, n int64) { q := db.ForTenant(1).SearchDocs(2, 3); _ = q; `+c[0]+` }`)
 			if !strings.Contains(out, c[1]) {
 				t.Fatalf("want an error with %q, got:\n%s", c[1], out)
 			}
@@ -434,7 +438,7 @@ func f(db *gen.DB, org gen.OrgID, user gen.UserID, n int64) { q := db.SearchDocs
 	})
 	t.Run("control", func(t *testing.T) {
 		if out := build(t, `import "github.com/ken-tunc/sqlopt/examples/sqlite/db/gen"
-func f(db *gen.DB) { q := db.SearchDocs(1, 2, 3); q.OrderBy(q.InFolder(1).Sort.AddedAt.Desc()) }`); out != "" {
+func f(db *gen.DB) { q := db.ForTenant(1).SearchDocs(2, 3); q.OrderBy(q.InFolder(1).Sort.AddedAt.Desc()) }`); out != "" {
 			t.Fatal(out)
 		}
 	})

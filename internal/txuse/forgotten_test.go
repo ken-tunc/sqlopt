@@ -46,7 +46,12 @@ func TestForgotten(t *testing.T) {
 		{"func(q *gen.GetQuery) { q = db.Get(1); q.Title(\"a\") }(nil)", "db.Get(1)" + never},
 		{"q := db.Get(1); { q := db.Get(2); use(q.One()) }; q.Title(\"a\")", "db.Get(1)" + never},
 
+		{"db.ForTenant(1).Doc()", "db.ForTenant(1).Doc()" + never},
+		{"org := db.ForTenant(1); org.Doc()", "org.Doc()" + never},
+
 		// Errors that are ignored.
+		{"db.ForTenant(1).Doc().One()", ignored("db.ForTenant(1).Doc().One")},
+		{"db.ForTenant(1).Tx(nil)", ignored("db.ForTenant(1).Tx")},
 		{"db.Get(1).One()", ignored("db.Get(1).One")},
 		{"(db.Get(1).One())", ignored("db.Get(1).One")},
 		{"go db.Get(1).One()", ignored("db.Get(1).One")},
@@ -59,6 +64,9 @@ func TestForgotten(t *testing.T) {
 
 		// What is right.
 		{"_, _ = db.Get(1).One()", ""},
+		{"_, _ = db.ForTenant(1).Doc().One()", ""},
+		{"org := db.ForTenant(1); use(org.Doc().One())", ""},
+		{"_ = db.ForTenant(1)", ""},
 		{"_, err := db.Get(1).One(); use(err)", ""},
 		{"_ = db.Tx(func(tx *gen.Tx) error { return nil })", ""},
 		{"use(db.Get(1).One())", ""},

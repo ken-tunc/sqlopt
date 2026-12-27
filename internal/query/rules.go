@@ -417,7 +417,7 @@ func (c *compiler) required(l listed) error {
 		}
 		col := func(lo, hi int) *tableRef { // the same, of a listed table
 			r, name := column(lo, hi)
-			if r == nil || req[strings.ToLower(r.table)] != name {
+			if r == nil || name == "" || req[strings.ToLower(r.table)] != name {
 				return nil
 			}
 			return r
@@ -562,7 +562,13 @@ func (c *compiler) upserts(l listed) error {
 		column := func(lo, hi int, table string) bool {
 			return hi-lo == 3 && c.id(lo) == table && c.punct(lo+1, ".") && c.id(lo+2) == col
 		}
-		value := func(lo, hi int) bool { return setting == "require" && c.value(lo, hi) || column(lo, hi, "excluded") }
+		value := func(lo, hi int) bool {
+			if setting == "require" && c.value(lo, hi) {
+				c.tenant[c.toks[lo].id] = true
+				return true
+			}
+			return column(lo, hi, "excluded")
+		}
 		for _, w := range a.updates {
 			fine := false
 			items, op := c.splitBool(w.lo, w.hi)

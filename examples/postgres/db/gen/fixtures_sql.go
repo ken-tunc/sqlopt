@@ -72,9 +72,9 @@ type AddDocQuery struct {
 }
 
 // AddDoc starts the query at fixtures.sql:4.
-func (q *Queries) AddDoc(orgID OrgID, ownerID UserID, title string, status DocStatus, visibility string, dueAt *time.Time, updatedAt time.Time) *AddDocQuery {
+func (q *TenantQueries) AddDoc(ownerID UserID, title string, status DocStatus, visibility string, dueAt *time.Time, updatedAt time.Time) *AddDocQuery {
 	s := rt.New(q.db, queryAddDoc)
-	s.Set(0, orgID)
+	rt.SetTenant(s, 0, q.tenant)
 	s.Set(1, ownerID)
 	s.Set(2, title)
 	s.Set(3, status)
@@ -116,9 +116,9 @@ type AddShareQuery struct {
 }
 
 // AddShare starts the query at fixtures.sql:9.
-func (q *Queries) AddShare(orgID OrgID, documentID DocumentID, userID UserID) *AddShareQuery {
+func (q *TenantQueries) AddShare(documentID DocumentID, userID UserID) *AddShareQuery {
 	s := rt.New(q.db, queryAddShare)
-	s.Set(0, orgID)
+	rt.SetTenant(s, 0, q.tenant)
 	s.Set(1, documentID)
 	s.Set(2, userID)
 	h := &AddShareQuery{s: s}
@@ -154,10 +154,10 @@ type AddFavoriteQuery struct {
 }
 
 // AddFavorite starts the query at fixtures.sql:12.
-func (q *Queries) AddFavorite(folderID FolderID, orgID OrgID, documentID DocumentID, addedAt time.Time) *AddFavoriteQuery {
+func (q *TenantQueries) AddFavorite(folderID FolderID, documentID DocumentID, addedAt time.Time) *AddFavoriteQuery {
 	s := rt.New(q.db, queryAddFavorite)
+	rt.SetTenant(s, 1, q.tenant)
 	s.Set(0, folderID)
-	s.Set(1, orgID)
 	s.Set(2, documentID)
 	s.Set(3, addedAt)
 	h := &AddFavoriteQuery{s: s}
@@ -187,9 +187,9 @@ type AllDocsQuery struct {
 }
 
 // AllDocs starts the query at fixtures.sql:15.
-func (q *Queries) AllDocs(orgID OrgID) *AllDocsQuery {
+func (q *TenantQueries) AllDocs() *AllDocsQuery {
 	s := rt.New(q.db, queryAllDocs)
-	s.Set(0, orgID)
+	rt.SetTenant(s, 0, q.tenant)
 	h := &AllDocsQuery{s: s}
 	return h
 }

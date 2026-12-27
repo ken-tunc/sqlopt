@@ -40,7 +40,8 @@ type compiler struct {
 	body    []rt.Node
 	sorts   bool
 	bare    bool            // LexOptions.BareColumns
-	tenant  map[string]bool // values compared with the column of a listed table
+	tenant  map[string]bool // values compared with the column of a listed table, or stored there
+	only    int             // the parameter of the only one of these, or -1
 	filters choices
 	known   map[*cte]choices
 	crowded bool // the choices of a query are too many
@@ -73,7 +74,7 @@ func compile(file string, raw rawQuery) (*compiler, error) {
 	if n := len(raw.toks); n > 0 && raw.toks[n-1].punct(";") && raw.toks[n-1].mark == nil {
 		raw.toks = raw.toks[:n-1]
 	}
-	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}, derived: map[int]bool{}, tenant: map[string]bool{}}
+	c := &compiler{file: file, raw: raw, toks: raw.toks, index: map[string]int{}, read: map[int]bool{}, derived: map[int]bool{}, tenant: map[string]bool{}, only: -1}
 	if len(c.toks) == 0 {
 		return nil, c.fail(0, "empty query")
 	}

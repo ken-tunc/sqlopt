@@ -31,7 +31,7 @@ func (d DB) Read(src string, require map[string]string) (*check.Result, error) {
 }
 
 func (d DB) read(src string, o check.Options) (*check.Result, error) {
-	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+src, query.Options{Lex: d.Dialect.Lex(), Require: o.Classes.Require, Through: o.Classes.Through, Guarded: o.Classes.Guarded})
+	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+src, query.Options{Lex: d.Dialect.Lex(), Require: o.Classes.Require, Aliases: o.Classes.Aliases, Through: o.Classes.Through, Guarded: o.Classes.Guarded})
 	if err != nil {
 		return nil, err
 	}
@@ -460,11 +460,12 @@ func Statements(t *testing.T, open func(ddl string) DB) {
 		src, _ := g.sel(2)
 		res, err := d.Read(src, map[string]string{"docs": "org"})
 		if err != nil {
-			// Aliases of an optional JOIN used elsewhere, or a type that nobody
-			// knows, and nothing else.
-			for _, ok := range []string{"comes from the optional JOIN", "needs both", "needs the condition", "cannot tell the type"} {
+			// Aliases of an optional JOIN used elsewhere, a type that nobody knows, or
+			// org compared with :p as well, and nothing else.
+			for _, ok := range []string{"comes from the optional JOIN", "needs both", "needs the condition", "cannot tell the type", "about two tenants, :org and :p"} {
 				if strings.Contains(err.Error(), ok) {
 					err = nil
+					break
 				}
 			}
 			if err != nil {

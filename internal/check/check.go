@@ -170,8 +170,10 @@ func Query(ctx context.Context, s Session, file string, q *query.Query, o Option
 		col := &r.Columns[i]
 		col.NotNull = never[i] || col.NotNull && !q.MayBeNull(col.Table, c.has)
 	}
-	r.Values, err = c.values(desc)
-	return r, err
+	if r.Values, err = c.values(desc); err != nil {
+		return nil, err
+	}
+	return r, c.tenant(r)
 }
 
 // infer finds the types that the database does not know.
@@ -320,6 +322,22 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 			if c.Classes.Guarded[r] && !c.invoker(&t) {
 				return c.fail(c.q.Line, "%s shows rows of %s without its row-level security; a view needs security_invoker = true, a partition its own policies", name, r)
 			}
+		}
+	}
+	return nil
+}
+
+// tenant checks that the value which names the tenant has the type of the columns
+// under require, which all have the same one.
+func (c *checker) tenant(r *Result) error {
+	p := r.Tenant()
+	if p < 0 {
+		return nil
+	}
+	for _, table := range slices.Sorted(maps.Keys(c.Classes.Require)) {
+		col := c.s.Catalog().Column(table, c.Classes.Require[table])
+		if got := r.Values[p].Type; col != nil && (got.Go != col.Type.Go || got.Array) {
+			return c.fail(c.q.Line, ":%s is the tenant, but it is %s here, and %s.%s is %s; write CAST(:%s AS %s)", r.Params[p], got.DB, table, col.Name, col.Type.DB, r.Params[p], col.Type.DB)
 		}
 	}
 	return nil

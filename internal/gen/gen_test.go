@@ -58,7 +58,12 @@ var ids = schema.IDs{"docs.id": "DocID", "docs.org_id": "OrgID", "docs.up_id": "
 // the values, in order.
 func results(t *testing.T, sql string, cols map[string][]schema.Column, types map[string]check.Value) []*check.Result {
 	t.Helper()
-	qs, err := query.Parse("db/docs.sql", sql, query.Options{})
+	return resultsWith(t, query.Options{}, sql, cols, types)
+}
+
+func resultsWith(t *testing.T, o query.Options, sql string, cols map[string][]schema.Column, types map[string]check.Value) []*check.Result {
+	t.Helper()
+	qs, err := query.Parse("db/docs.sql", sql, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,6 +241,90 @@ func TestGuarded(t *testing.T) {
 	}
 }
 
+// TestTenant checks that queries about a tenant are only there after ForTenant, and
+// what they do with it.
+func TestTenant(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	in := input(File{Name: "q.sql", Queries: resultsWith(t, query.Options{Require: map[string]string{"docs": "org_id"}}, `
+-- name: Move :exec
+UPDATE docs SET title = :title WHERE id = :id AND org_id = :tenant
+  -- @opt In
+  AND up_id = :up;
+-- name: Notes :exec
+DELETE FROM notes WHERE doc_id = :id;`, nil, map[string]check.Value{"title": {Type: text}, "id": {Type: number, ID: "DocID"}, "up": {Type: number, ID: "DocID"}, "tenant": {Type: number, ID: "OrgID"}})})
+	plain, err := Generate(input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain["db.go"]), "Tenant") {
+		t.Error("without tenants there is ForTenant")
+	}
+	in.Tenant = "OrgID"
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["use_test.go"] = []byte(`package gen
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"testing"
+)
+
+type conn struct{ args []any }
+
+func (c *conn) ExecContext(_ context.Context, _ string, args ...any) (sql.Result, error) {
+	c.args = args
+	return c, nil
+}
+func (c *conn) QueryContext(context.Context, string, ...any) (*sql.Rows, error) { return nil, nil }
+func (c *conn) LastInsertId() (int64, error) { return 0, nil }
+func (c *conn) RowsAffected() (int64, error) { return 1, nil }
+
+func Test(t *testing.T) {
+	ctx, c := context.Background(), new(conn)
+	db := &DB{Queries: Queries{c}}
+	type notes interface{ Notes(DocID) *NotesQuery }
+	type move interface{ Move(string, DocID) *MoveQuery }
+	type choose interface{ ForTenant(OrgID) *TenantDB }
+	for _, x := range []any{db, &Tx{}} {
+		if _, ok := x.(move); ok {
+			t.Errorf("%T has a query that needs a tenant", x)
+		}
+		if _, ok := x.(notes); !ok {
+			t.Errorf("%T lacks a query that needs none", x)
+		}
+	}
+	tenant := db.ForTenant(7)
+	if _, ok := any(tenant).(choose); ok {
+		t.Error("one tenant leads to another")
+	}
+	var _ notes = tenant
+	var _ move = new(Tx).ForTenant(7)
+	q := tenant.Move("a", 3)
+	q.In(4)
+	if _, err := q.Exec(ctx); err != nil || !slices.Equal(c.args, []any{"a", DocID(3), OrgID(7), DocID(4)}) {
+		t.Error(err, c.args)
+	}
+	if _, err := (&Tx{Queries{c}}).ForTenant(8).Move("a", 3).Exec(ctx); err != nil || c.args[2] != any(OrgID(8)) {
+		t.Error(err, c.args)
+	}
+	c.args = nil
+	for _, none := range []*TenantDB{db.ForTenant(0), {}} {
+		if _, err := none.Move("a", 3).Exec(ctx); err == nil || c.args != nil {
+			t.Error(err, c.args)
+		}
+	}
+}
+`)
+	files["../use/use_test.go"] = []byte("package use\n") // so that vet runs the tests
+	vet(t, files)
+}
+
 // TestCompiles builds the same code. What it does is tested with a real
 // database in the module of that database.
 func TestCompiles(t *testing.T) {
@@ -322,6 +411,11 @@ func TestErrors(t *testing.T) {
 		{"reserved query name", one("Close"), n, nil, "this name is reserved"},
 		{"reserved query name", one("Check"), n, nil, "this name is reserved"},
 		{"reserved query name", one("Queries"), n, nil, "this name is reserved"},
+		{"reserved query name", one("ForTenant"), n, nil, "this name is reserved"},
+		{"reserved query name", one("TenantQueries"), n, nil, "this name is reserved"},
+		{"reserved type", one("Q"), n, func(in *Input) { in.Catalog.Enums[0].Name = "tenant_queries" }, "TenantQueries is needed by sqlopt itself"},
+		{"reserved type", one("Q"), n, func(in *Input) { in.Catalog.Enums[0].Name = "TenantDB" }, "TenantDB is needed by sqlopt itself"},
+		{"reserved type", one("Q"), n, func(in *Input) { in.Catalog.Tables[1].Name = "tenant_txs" }, "TenantTx is needed by sqlopt itself"},
 		{"columns with one name", one("Q"), append(n, n...), nil, "Q: two columns become the Go name N"},
 		{"column without a name", one("Q"), []schema.Column{{Name: "?column?", Type: number}}, nil, "give it one with AS"},
 		{"row type taken", "-- name: Doc :many\nSELECT 1", n, func(in *Input) { in.Catalog.Tables[1].Name = "doc_rows" }, "DocRow is needed by the table doc_rows and by the query Doc"},
