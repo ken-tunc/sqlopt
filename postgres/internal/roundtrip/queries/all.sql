@@ -133,3 +133,27 @@ SELECT :at::timestamptz = lower(:range::tstzrange) AS tstz, :clock::timestamp = 
 -- name: ReadRange :one
 -- Bounds that Go cannot make.
 SELECT :tstz::text::tstzrange AS tstz, :ts::text::tsrange AS ts, :date::text::daterange AS date, :num::text::numrange AS num;
+
+-- name: AddRangeList :one
+INSERT INTO range_lists (id, m_tstz, m_ts, m_date, m_int4, m_int8, m_num, l_tstz, l_ts, l_date, l_int4, l_int8, l_num, other_multi, other_list)
+VALUES (:id, :m_tstz, :m_ts, :m_date, :m_int4, :m_int8, :m_num, :l_tstz, :l_ts, :l_date, :l_int4, :l_int8, :l_num, :other_multi, :other_list)
+RETURNING *;
+
+-- name: FindRangeList :one
+SELECT * FROM range_lists
+WHERE id = :id
+  AND m_tstz = :m_tstz AND m_ts = :m_ts AND m_date = :m_date AND m_int4 = :m_int4 AND m_int8 = :m_int8 AND m_num = :m_num
+  AND l_tstz = :l_tstz AND l_ts = :l_ts AND l_date = :l_date::daterange[]::stay[] AND l_int4 = :l_int4 AND l_int8 = :l_int8 AND l_num = :l_num;
+
+-- name: UnnestRangeList :many
+-- PostgreSQL's own list of the ranges in a multirange.
+SELECT unnest(m_tstz) AS one FROM range_lists WHERE id = :id;
+
+-- name: RangeListContains :one
+SELECT count(*) FILTER (WHERE m_int4 @> :point::int4) AS point, count(*) FILTER (WHERE m_int4 @> :range::int4range) AS range,
+  count(*) FILTER (WHERE m_int4 && :multi) AS multi, count(*) FILTER (WHERE :one::int4range = ANY (l_int4)) AS one,
+  count(*) FILTER (WHERE m_int4 @> :part) AS part
+FROM range_lists WHERE id = :id;
+
+-- name: FreeTime :one
+SELECT coalesce(range_agg(a_tstzrange), '{}') AS all_ranges, range_agg(a_tstzrange) FILTER (WHERE FALSE) AS none FROM ranges;

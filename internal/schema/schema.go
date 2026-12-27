@@ -16,6 +16,7 @@ type Type struct {
 	Array bool
 	JSON  bool   // made for JSON documents, or the usual type for them
 	Range string // for a range, the name of the type of its bounds
+	Multi bool   // a multirange, which Go sees as a slice of ranges
 	Time  string // for times stored as text, their format: query.TimeFormat.SQL
 	Hint  string // what to do instead, if the type is not supported
 }

@@ -2,6 +2,7 @@ package rt
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand"
 	"strings"
@@ -276,5 +277,92 @@ func TestRangeRoundTrip(t *testing.T) {
 	}
 	if n < 1000 {
 		t.Error("too few ranges:", n)
+	}
+}
+
+func TestRangeLists(t *testing.T) {
+	type numbers = []Range[int32]
+	one, two := NewRange(Including[int32](1), Excluding[int32](3)), NewRange(Including[int32](5), Unbounded[int32]())
+	day := []Range[time.Time]{NewRange(Including(at("2026-01-02T00:00:00Z")), Unbounded[time.Time]())}
+	set := func(f func(*State)) any {
+		s := New(nil, &Query{Name: "Q", Params: []string{"p"}, Frags: make([]Frag, 1)})
+		if f(s); s.err != nil {
+			return s.err.Error()
+		}
+		return s.args[0]
+	}
+	for _, c := range []struct{ got, want any }{
+		{set(func(s *State) { SetMultirange(s, 0, numbers{two, one}, "int4") }), "{[5,),[1,3)}"},
+		{set(func(s *State) { SetMultirange(s, 0, numbers{}, "int4") }), "{}"},
+		{set(func(s *State) { SetMultirange(s, 0, day, "date") }), `{["2026-01-02 00:00:00.000000+00",)}`},
+		{set(func(s *State) { SetMultirange[int32](s, 0, nil, "int4") }), "Q: value of :p: the multirange is nil; if it is to contain nothing, use an empty slice"},
+		{set(func(s *State) { SetMultirange(s, 0, numbers{one, {}}, "int4") }), "Q: value of :p, number 2: the range or one of its bounds is not set"},
+		{set(func(s *State) { SetNullMultirange[int32](s, 0, nil, "int4") }), nil},
+		{set(func(s *State) { SetNullMultirange(s, 0, numbers{one}, "int4") }), "{[1,3)}"},
+		{set(func(s *State) { SetRangeArray(s, 0, numbers{one, Empty[int32]()}, "int4") }), `{"[1,3)","empty"}`},
+		{set(func(s *State) { SetRangeArray(s, 0, day, "date") }), `{"[\"2026-01-02 00:00:00.000000+00\",)"}`},
+		{set(func(s *State) { SetRangeArray[int32](s, 0, nil, "int4") }), "{}"},
+		{set(func(s *State) { SetRangeArray(s, 0, numbers{{}}, "int4") }), "Q: value of :p, number 1: the range or one of its bounds is not set"},
+		{set(func(s *State) { SetNullRangeArray[int32](s, 0, nil, "int4") }), nil},
+		{set(func(s *State) { SetNullRangeArray(s, 0, numbers{}, "int4") }), "{}"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got  %v\nwant %v", c.got, c.want)
+		}
+	}
+
+	multi := func(src any) string {
+		dst := numbers{one}
+		if err := ScanMultirange(&dst, "int4").Scan(src); err != nil {
+			return err.Error()
+		}
+		return fmt.Sprintf("%v %t", dst, dst == nil)
+	}
+	array := func(src any) string {
+		dst := numbers{one}
+		if err := ScanRangeArray(&dst, "int4").Scan(src); err != nil {
+			return err.Error()
+		}
+		return fmt.Sprintf("%v %t", dst, dst == nil)
+	}
+	for _, c := range []struct{ got, want string }{
+		{multi("{}"), "[] false"},
+		{multi(nil), "[] true"},
+		{multi("{[1,3)}"), "[[1,3)] false"},
+		{multi("{(,3),[5,7],(8,)}"), "[(,3) [5,7] (8,)] false"},
+		{array("{}"), "[] false"},
+		{array(nil), "[] true"},
+		{array(`{"[1,3)",empty,"(,)"}`), "[[1,3) empty (,)] false"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got  %s\nwant %s", c.got, c.want)
+		}
+	}
+	for _, c := range []struct{ got, want string }{
+		{multi(int64(1)), "ranges expected as text, got int64"},
+		{multi(""), `multirange "": unexpected form`},
+		{multi("{"), "unexpected form"},
+		{multi("[1,3)"), "unexpected form"},
+		{multi("{[1,3)"), "unexpected form"},
+		{multi("[1,3)}"), "unexpected form"},
+		{multi("{[1,3),}"), "unexpected form"},
+		{multi("{,[1,3)}"), "unexpected form"},
+		{multi("{[1,3)[5,7)}"), "unexpected form"},
+		{multi("{[1,3),x,[5,7)}"), "unexpected form"},
+		{multi("{{[1,3)}}"), "unexpected form"},
+		{multi("{empty}"), "unexpected form"},
+		{multi("{[1)}"), `range "[1)": unexpected form`},
+		{multi("{[1,3),[x,)}"), `range "[x,)": strconv.ParseInt`},
+		{array(`{"[1,3)",NULL}`), "NULL inside an array is not supported"},
+		{array(`{"[1,x)"}`), `range "[1,x)": strconv.ParseInt`},
+		{array("[1,3)"), "only arrays with one dimension"},
+	} {
+		if !strings.Contains(c.got, c.want) {
+			t.Errorf("got  %s\nwant %s", c.got, c.want)
+		}
+	}
+	var days []Range[time.Time]
+	if err := ScanMultirange(&days, "date").Scan(`{[2026-01-02,2026-01-03),["0044-03-15 BC",)}`); err != nil || len(days) != 2 {
+		t.Error(days, err)
 	}
 }

@@ -130,6 +130,48 @@ func SetNullRange[T Element](s *State, param int, v *Range[T], elem string) {
 	}
 }
 
+// SetMultirange binds the ranges of a multirange. nil is an error, like a range that
+// is not set: every multirange contains the empty one.
+func SetMultirange[T Element](s *State, param int, v []Range[T], elem string) {
+	if v == nil {
+		s.fail(fmt.Errorf("%s: value of :%s: the multirange is nil; if it is to contain nothing, use an empty slice", s.q.Name, s.q.Params[param]))
+		return
+	}
+	setRanges(s, param, v, elem, func(text string) string { return text })
+}
+
+// SetNullMultirange is SetMultirange, but nil is NULL.
+func SetNullMultirange[T Element](s *State, param int, v []Range[T], elem string) {
+	if v != nil {
+		SetMultirange(s, param, v, elem)
+	}
+}
+
+// SetRangeArray binds an array of ranges. nil is an empty array.
+func SetRangeArray[T Element](s *State, param int, v []Range[T], elem string) {
+	setRanges(s, param, v, elem, func(text string) string { return `"` + quote.Replace(text) + `"` })
+}
+
+// SetNullRangeArray is SetRangeArray, but nil is NULL.
+func SetNullRangeArray[T Element](s *State, param int, v []Range[T], elem string) {
+	if v != nil {
+		SetRangeArray(s, param, v, elem)
+	}
+}
+
+func setRanges[T Element](s *State, param int, v []Range[T], elem string, item func(string) string) {
+	items := make([]string, len(v))
+	for i, r := range v {
+		text, err := r.text(elem)
+		if err != nil {
+			s.fail(fmt.Errorf("%s: value of :%s, number %d: %w", s.q.Name, s.q.Params[param], i+1, err))
+			return
+		}
+		items[i] = item(text)
+	}
+	s.Set(param, "{"+strings.Join(items, ",")+"}")
+}
+
 // text writes the range for PostgreSQL. A range that turns out to contain nothing
 // is an error: PostgreSQL would forget its bounds, and every range contains it.
 func (r Range[T]) text(elem string) (string, error) {
@@ -261,6 +303,58 @@ func (d scanRange[T]) Scan(src any) error {
 		*d.dst = r
 	}
 	return nil
+}
+
+// ScanMultirange returns a destination for a multirange column. NULL becomes nil.
+func ScanMultirange[T Element](dst *[]Range[T], elem string) sql.Scanner {
+	return scanRanges[T]{dst, elem, splitMultirange}
+}
+
+// ScanRangeArray returns a destination for an array of ranges. NULL becomes nil.
+func ScanRangeArray[T Element](dst *[]Range[T], elem string) sql.Scanner {
+	return scanRanges[T]{dst, elem, splitArray}
+}
+
+type scanRanges[T Element] struct {
+	dst   *[]Range[T]
+	elem  string
+	split func(string) ([]string, error)
+}
+
+func (d scanRanges[T]) Scan(src any) error {
+	*d.dst = nil
+	if src == nil {
+		return nil
+	}
+	text, ok := src.(string)
+	if !ok {
+		return fmt.Errorf("ranges expected as text, got %T", src)
+	}
+	items, err := d.split(text)
+	if err != nil {
+		return err
+	}
+	out := make([]Range[T], len(items))
+	for i, s := range items {
+		if out[i], err = parseRange[T](s, d.elem); err != nil {
+			return fmt.Errorf("range %.100q: %w", s, err)
+		}
+	}
+	*d.dst = out
+	return nil
+}
+
+var (
+	multirangeText  = regexp.MustCompile(`^\{(?:[\[(][^\[\](){}]*[\])](?:,[\[(][^\[\](){}]*[\])])*)?\}$`)
+	multirangeRange = regexp.MustCompile(`[\[(][^\[\](){}]*[\])]`)
+)
+
+// splitMultirange splits text like {[1,3),[5,)}. No bound contains a bracket.
+func splitMultirange(s string) ([]string, error) {
+	if !multirangeText.MatchString(s) {
+		return nil, fmt.Errorf("multirange %.100q: unexpected form", s)
+	}
+	return multirangeRange.FindAllString(s, -1), nil
 }
 
 var rangeText = regexp.MustCompile(`^([\[(])("[^",]+"|[^",]*),("[^",]+"|[^",]*)([\])])$`)

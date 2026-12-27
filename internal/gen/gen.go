@@ -87,7 +87,7 @@ func Generate(in Input) (map[string][]byte, error) {
 		return nil, err
 	}
 	g.files["internal/rt/rt.go"] = append([]byte(Header), rt.Source...)
-	if g.arrays {
+	if g.arrays || g.ranges { // range.go uses array.go
 		g.files["internal/rt/array.go"] = append([]byte(Header), rt.ArraySource...)
 	}
 	if g.docs {
@@ -163,7 +163,7 @@ func (g *generator) typeOf(p *page, t schema.Type, id string) string {
 		g.times = g.times || t.Time != ""
 		p.use("time")
 	}
-	if t.Array {
+	if t.Array || t.Multi {
 		g.arrays = true
 		return "[]" + name
 	}
@@ -200,7 +200,7 @@ func (g *generator) doc(p *page, t schema.GoType) string {
 }
 
 // nullable reports whether nil already means NULL.
-func nullable(t schema.Type) bool { return t.Array || t.Go == "[]byte" }
+func nullable(t schema.Type) bool { return t.Array || t.Multi || t.Go == "[]byte" }
 
 // origin names the column that a result column shows. It is in no list if there is none.
 func origin(c schema.Column) string {
