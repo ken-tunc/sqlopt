@@ -95,7 +95,7 @@ func run(t *testing.T, f Session, kind, sql string) (*Result, error) {
 		t.Fatal(err)
 	}
 	return Query(context.Background(), f, "q.sql", qs[0], Options{
-		Placeholder: "$", Require: require, Sampled: sampled,
+		Placeholder: "$", Classes: schema.Classes{Require: require}, Sampled: sampled,
 		IDs: schema.IDs{"docs.id": "DocID", "docs.org": "OrgID", "docs.owner": "UserID", "users.id": "UserID", "docs.up": "DocID"},
 	})
 }
@@ -556,4 +556,64 @@ func TestTimes(t *testing.T) {
 			t.Errorf("%s: %v", c.sql, err)
 		}
 	}
+}
+
+// TestThrough checks the messages about tables that are listed under through or
+// guarded by the database.
+func TestThrough(t *testing.T) {
+	old := catalog
+	defer func() { catalog = old }()
+	files := schema.Table{Name: "files", Columns: []schema.Column{column("files", "id", number, true), column("files", "doc", number, true)}}
+	names := schema.Table{Name: "names", View: true, Reads: []string{"files"}}
+	replacing := files
+	replacing.Replaces = true
+	classes := schema.Classes{Through: map[string]schema.Link{"files": {Column: "doc", Parent: "docs", Ref: "id", Key: "docs.id"}}, Guarded: map[string]bool{"docs": true, "part": true}}
+	view := func(name string, invoker bool, reads ...string) schema.Table {
+		return schema.Table{Name: name, View: true, Invoker: invoker, Reads: reads, Named: reads}
+	}
+	catalog = &schema.Catalog{Tables: append([]schema.Table{files, names,
+		view("direct", true, "docs"), view("owner", false, "docs"), view("nested", true, "direct", "docs"), view("around", true, "owner", "docs"),
+		{Name: "part", Below: true, Reads: []string{"docs"}}, {Name: "bare", Below: true, Reads: []string{"docs"}},
+		{Name: "above", View: true, Invoker: true, Reads: []string{"bare", "docs"}, Named: []string{"docs"}},
+		view("parts", true, "part", "docs"), view("bares", true, "bare", "docs"), view("unknown", true, "gone", "docs"),
+	}, old.Tables...)}
+	for _, c := range []struct {
+		tables []string
+		want   string
+	}{
+		{[]string{"docs"}, ""},
+		{[]string{"files"}, "files is used in a way that sqlopt cannot check (it is listed under through)"},
+		{[]string{"names"}, "names shows rows of files, which is listed under through; list names under require"},
+		{[]string{"direct"}, ""},
+		{[]string{"owner"}, "owner shows rows of docs without its row-level security; a view needs security_invoker = true"},
+		{[]string{"nested"}, ""},
+		{[]string{"around"}, "around shows rows of docs without"},
+		{[]string{"part"}, ""},
+		{[]string{"bare"}, "bare shows rows of docs without"},
+		{[]string{"above"}, ""},
+		{[]string{"parts"}, ""},
+		{[]string{"bares"}, "bares shows rows of docs without"},
+		{[]string{"unknown"}, ""},
+		{[]string{"part", "bare"}, "bare shows rows of docs without"},
+	} {
+		c.want = strings.TrimSpace(c.want)
+		_, err := runWith(t, &fake{columns: id, tables: c.tables}, "SELECT id FROM users", classes)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%v: got %v, want %q", c.tables, err, c.want)
+		}
+	}
+	catalog.Tables[0] = replacing
+	_, err := runWith(t, &fake{columns: id, tables: []string{"files"}}, "SELECT f.id FROM files f JOIN docs d ON d.id = f.doc", classes)
+	if err == nil || !strings.Contains(err.Error(), "files has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under through)") {
+		t.Error(err)
+	}
+}
+
+func runWith(t *testing.T, f Session, sql string, classes schema.Classes) (*Result, error) {
+	t.Helper()
+	qs, err := query.Parse("q.sql", "-- name: Q :many\n"+sql, query.Options{Require: classes.Require, Through: classes.Through, Guarded: classes.Guarded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Query(context.Background(), f, "q.sql", qs[0], Options{Placeholder: "$", Classes: classes})
 }

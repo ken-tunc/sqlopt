@@ -218,6 +218,24 @@ func TestReuse(t *testing.T) {
 	}
 }
 
+// TestGuarded checks what changes if tables rely on row-level security.
+func TestGuarded(t *testing.T) {
+	in := input()
+	plain, err1 := Generate(in)
+	in.Guarded = []string{"docs", `"App"."Tasks"`}
+	guarded, err2 := Generate(in)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	const name = "internal/rt/rowsecurity.go"
+	if plain[name] != nil || string(guarded[name]) != Header+string(rt.RowSecuritySource) {
+		t.Errorf("%s is not copied exactly when it is needed", name)
+	}
+	if got := string(guarded["db.go"]); !strings.Contains(got, `}), rt.CheckRowSecurity(ctx, db.pool, []string{"docs", "\"App\".\"Tasks\""}))`) || !strings.Contains(got, "\"errors\"\n") || !strings.Contains(got, "// not subject to the row-level security") {
+		t.Errorf("Check does not look at the policies:\n%s", got)
+	}
+}
+
 // TestCompiles builds the same code. What it does is tested with a real
 // database in the module of that database.
 func TestCompiles(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,10 @@ type Config struct {
 	// Require maps a table to the column that every use of it must compare
 	// with a value, such as the tenant.
 	Require map[string]string `json:"require"`
+	// Through maps a table without such a column to the foreign key that leads to
+	// the table it belongs to. Shared lists tables that belong to no tenant.
+	Through map[string]string `json:"through"`
+	Shared  []string          `json:"shared"`
 	// Types maps table.column to the name of a Go type, for keys without a
 	// foreign key.
 	Types map[string]string `json:"types"`
@@ -135,6 +140,10 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 			return nil, fmt.Errorf("require: %s.%s has no Go type of its own, so another value could be passed by mistake; add a foreign key, or an entry under \"types\"", table, column)
 		}
 	}
+	classes, err := schema.FindClasses(cat, cfg.Require, cfg.Through, cfg.Shared)
+	if err != nil {
+		return nil, err
+	}
 	docs, err := schema.FindDocs(cat, ids, cfg.JSON)
 	if err != nil {
 		return nil, err
@@ -146,7 +155,10 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 	in := gen.Input{Package: cfg.Package, Import: cfg.Import, Driver: name, DriverPkg: pkg, Placeholder: d.Placeholder(), Catalog: cat, IDs: ids, Docs: docs}
 	in.TxOptions = d.TxOptions()
 	in.Reuse = d.ReuseStatements()
-	opt := check.Options{Placeholder: d.Placeholder(), Require: cfg.Require, IDs: ids, Docs: docs, Sampled: cfg.Sampled}
+	for _, name := range slices.Sorted(maps.Keys(classes.Guarded)) {
+		in.Guarded = append(in.Guarded, cat.Table(name).Path)
+	}
+	opt := check.Options{Placeholder: d.Placeholder(), Classes: *classes, IDs: ids, Docs: docs, Sampled: cfg.Sampled}
 	files, err := queryFiles(filepath.Join(cfg.dir, cfg.Queries))
 	if err != nil {
 		return nil, err
@@ -158,7 +170,7 @@ func build(ctx context.Context, cfg *Config, d check.Dialect, stdout io.Writer) 
 		if err != nil {
 			return nil, err
 		}
-		qs, err := query.Parse(f, string(src), query.Options{Lex: d.Lex(), Require: cfg.Require})
+		qs, err := query.Parse(f, string(src), query.Options{Lex: d.Lex(), Require: classes.Require, Through: classes.Through, Guarded: classes.Guarded})
 		if err != nil {
 			errs = append(errs, err)
 		}

@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/ken-tunc/sqlopt/internal/check"
+	"github.com/ken-tunc/sqlopt/internal/query"
 	"github.com/ken-tunc/sqlopt/internal/schema"
 )
 
@@ -232,6 +234,74 @@ CREATE TABLE r_1 PARTITION OF r FOR VALUES IN (1);`)
 	for _, table := range []string{"r", "r_1"} {
 		if got := fmt.Sprint(s.cat.Table(table).ForeignKeys); got != "[{[ev] ev [id]} {[part] ev_1 [id]}]" {
 			t.Errorf("%s: %s", table, got)
+		}
+	}
+}
+
+// TestSecurity looks at what the schema says about row-level security, and at ways
+// around it.
+func TestSecurity(t *testing.T) {
+	s := open(t, `CREATE SCHEMA "App"; CREATE TABLE plain (id int); CREATE VIEW v AS SELECT id FROM plain; CREATE MATERIALIZED VIEW m AS SELECT id FROM plain;
+CREATE TABLE "App"."Tasks" (id int); ALTER TABLE "App"."Tasks" ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON "App"."Tasks" USING (id = 1);
+CREATE TABLE no_policy (id int); ALTER TABLE no_policy ENABLE ROW LEVEL SECURITY;
+CREATE TABLE off (id int); CREATE POLICY p ON off USING (id = 1);
+CREATE TABLE all_read (id int); ALTER TABLE all_read ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON all_read USING (true);
+CREATE TABLE all_write (id int); ALTER TABLE all_write ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON all_write USING (id = 1) WITH CHECK (true);
+CREATE TABLE one_role (id int); ALTER TABLE one_role ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON one_role TO pg_monitor USING (true);
+CREATE TABLE limited (id int); ALTER TABLE limited ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON limited USING (true); CREATE POLICY q ON limited AS RESTRICTIVE USING (id = 1);
+CREATE TABLE only_limits (id int); ALTER TABLE only_limits ENABLE ROW LEVEL SECURITY; CREATE POLICY q ON only_limits AS RESTRICTIVE USING (id = 1);
+CREATE TABLE half (id int); ALTER TABLE half ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON half USING (true); CREATE POLICY q ON half AS RESTRICTIVE FOR SELECT USING (id = 1);
+CREATE TABLE new_only (id int); ALTER TABLE new_only ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON new_only USING (true); CREATE POLICY q ON new_only AS RESTRICTIVE WITH CHECK (id = 1);
+CREATE TABLE ev (id int) PARTITION BY LIST (id); CREATE TABLE ev_1 PARTITION OF ev FOR VALUES IN (1);
+ALTER TABLE ev ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON ev USING (id = 1);
+CREATE VIEW tasks_owner AS SELECT id FROM "App"."Tasks"; CREATE VIEW tasks_invoker WITH (security_invoker) AS SELECT id FROM "App"."Tasks";
+CREATE VIEW tasks_not WITH (security_invoker = off) AS SELECT id FROM "App"."Tasks"; CREATE VIEW tasks_nested WITH (security_invoker = true) AS SELECT id FROM tasks_owner;
+CREATE VIEW ev_invoker WITH (security_invoker) AS SELECT id FROM ev_1; CREATE VIEW ev_above WITH (security_invoker) AS SELECT id FROM ev;
+CREATE TABLE heir (org int) INHERITS (plain);`)
+	guarded := map[string]bool{}
+	for name, want := range map[string]string{
+		"plain": "plain", "v": "v view", "m": "m view", "Tasks": `"App"."Tasks" guarded`, "no_policy": "no_policy open", "off": "off", "all_read": "all_read open", "all_write": "all_write open",
+		"one_role": "one_role guarded", "limited": "limited guarded", "only_limits": "only_limits open", "half": "half open", "new_only": "new_only open",
+		"ev": "ev guarded", "ev_1": "ev_1 below partition", "heir": "heir below", "tasks_owner": "tasks_owner view", "tasks_invoker": "tasks_invoker view invoker", "tasks_not": "tasks_not view",
+	} {
+		x := s.cat.Table(name)
+		got := x.Path
+		for _, f := range []struct {
+			on   bool
+			name string
+		}{{x.View, " view"}, {x.Invoker, " invoker"}, {x.Below, " below"}, {x.Partition, " partition"}, {x.Guarded, " guarded"}, {x.Open, " open"}} {
+			if f.on {
+				got += f.name
+			}
+		}
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+		guarded[name] = x.Guarded
+	}
+	for sql, want := range map[string]string{
+		`SELECT id FROM "Tasks"`:       "",
+		"SELECT id FROM ev":            "",
+		"SELECT id FROM tasks_invoker": "",
+		"SELECT id FROM tasks_owner":   "tasks_owner shows rows of Tasks without its row-level security",
+		"SELECT id FROM tasks_not":     "tasks_not shows rows of Tasks",
+		"SELECT id FROM tasks_nested":  "tasks_nested shows rows of Tasks",
+		"SELECT id FROM ev_1":          "ev_1 shows rows of ev",
+		"SELECT id FROM ev_above":      "",
+		"SELECT id FROM ev_invoker":    "ev_invoker shows rows of ev",
+	} {
+		if strings.Contains(sql, "asks") {
+			if _, err := s.conn.Exec(ctx, `SET search_path = public, "App"`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		qs, err := query.Parse("q.sql", "-- name: Q :many\n"+sql, query.Options{Lex: Dialect{}.Lex(), Guarded: guarded})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = check.Query(ctx, s, "q.sql", qs[0], check.Options{Placeholder: "$", Classes: schema.Classes{Guarded: guarded}})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: got %v, want %q", sql, err, want)
 		}
 	}
 }

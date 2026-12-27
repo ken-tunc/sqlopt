@@ -108,7 +108,7 @@ func read(dir string) (map[string]count, error) {
 
 // reported leaves out the helpers of the tests and the code generated for them.
 func reported(pkg string) bool {
-	return !strings.Contains(pkg, "/roundtrip/") && !strings.HasSuffix(pkg, "/testdb") &&
+	return !strings.Contains(pkg, "/roundtrip/") && !strings.Contains(pkg, "/rowsecurity/") && !strings.HasSuffix(pkg, "/testdb") &&
 		pkg != "internal/property" && pkg != "internal/model"
 }
 

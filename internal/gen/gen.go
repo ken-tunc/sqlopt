@@ -33,7 +33,8 @@ type Input struct {
 	Docs        schema.Docs
 	Files       []File
 	TxOptions   []check.TxOption
-	Reuse       bool // keep prepared statements
+	Reuse       bool     // keep prepared statements
+	Guarded     []string // tables that rely on row-level security, as the database finds them
 }
 
 // File is one .sql file.
@@ -102,6 +103,9 @@ func Generate(in Input) (map[string][]byte, error) {
 	}
 	if g.Reuse {
 		g.files["internal/rt/reuse.go"] = append([]byte(Header), rt.ReuseSource...)
+	}
+	if len(g.Guarded) > 0 {
+		g.files["internal/rt/rowsecurity.go"] = append([]byte(Header), rt.RowSecuritySource...)
 	}
 	return g.files, nil
 }
@@ -358,7 +362,13 @@ func (g *generator) handle(defs []string) error {
 	if g.Reuse {
 		open = "rt.Open"
 	}
-	p.f(handleSource, open, g.Driver, strings.Join(defs, ", "))
+	also, check := "", "rt.Check(ctx, db.pool, []*rt.Query{"+strings.Join(defs, ", ")+"})"
+	if len(g.Guarded) > 0 {
+		p.use("errors")
+		also = ", or if its role is\n// not subject to the row-level security that keeps the rows of tenants apart"
+		check = fmt.Sprintf("errors.Join(%s, rt.CheckRowSecurity(ctx, db.pool, %#v))", check, g.Guarded)
+	}
+	p.f(handleSource, open, g.Driver, also, check)
 	p.f("// Every TxOption there is.\nconst (\n")
 	for i, o := range g.TxOptions {
 		if i > 0 {
@@ -410,9 +420,9 @@ func Open(ctx context.Context, dsn string) (*DB, error) {
 func (db *DB) Close() error { return db.pool.Close() }
 
 // Check prepares every query. Call it at startup: it fails if the database
-// does not have the schema this code was generated for.
+// does not have the schema this code was generated for%s.
 func (db *DB) Check(ctx context.Context) error {
-	return rt.Check(ctx, db.pool, []*rt.Query{%s})
+	return %s
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back

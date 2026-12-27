@@ -88,7 +88,7 @@ database confirms".
 | G4. `@opt` inside an OR, on a condition of an AND or on a JOIN of a subquery | forgetting it widens a permission |
 | G5. One name on both an OR condition and anything else | forgetting it can widen the result |
 | G6. A part that is always present uses an optional alias | the query breaks when the JOIN is left out |
-| G7. A table listed under `require` without its condition, or with an optional one | rows of other tenants become visible |
+| G7. A table listed under `require` without its condition, or with an optional one; one listed under `through` that is not tied to its parent | rows of other tenants become visible |
 | G8. UPDATE or DELETE without a required condition that uses a value | every row can change |
 | G9. More fragment combinations than can be checked | an unchecked combination fails in production |
 | G10. A name in a subquery that is a column of a table outside, without that table before it | `d.id IN (SELECT id FROM shares ...)` compares `d.id` with itself |
@@ -212,6 +212,97 @@ What G10 and G11 do not notice:
 - `d.id IN (SELECT d.id FROM shares s ...)`, with the table outside written out;
 - a condition that connects only some rows: `s.document_id = d.id OR s.public`;
 - one side of a UNION in FROM or after IN that is not connected while the other one is.
+
+### Whose rows a table has
+
+Every table must be listed in `sqlopt.json` under one of these settings. `gen` and
+`check` fail with the names of the others, so a new table cannot be forgotten.
+
+```json
+"require": {"documents": "org_id"},
+"through": {"attachments": "document_id"},
+"shared":  ["users"]
+```
+
+| Setting | The rows | Rule for queries (G7) |
+|---|---|---|
+| `require` | have the tenant in this column | every use compares the column with a value |
+| `through` | belong to the tenant of the row that this foreign key refers to | every use is tied to one of the parent, which has a rule of its own |
+| `shared` | belong to no tenant | none |
+
+`"shared": ["*"]`, and nothing else, says that there are no tenants at all.
+
+A use of a child is tied to its parent by one of these, without a marker and not below OR
+or NOT:
+
+```sql
+FROM attachments a JOIN documents d ON d.id = a.document_id   -- also in WHERE
+a.document_id IN (SELECT d.id FROM documents d WHERE ...)     -- a single SELECT
+```
+
+- Another child with the same key will do, if that is tied: `s.document_id = a.document_id`.
+- The ON of an inner join without a marker counts for all relations before it, the ON of a
+  LEFT JOIN only for the relation that it joins.
+- An EXISTS in the WHERE of the child does not count. Write IN.
+- The link of a new row must be read from the parent. A value could name the parent of
+  another tenant, and the row would appear there:
+
+  ```sql
+  INSERT INTO attachments (document_id, name)
+  VALUES ((SELECT d.id FROM documents d WHERE d.org_id = :org_id AND d.id = :document_id), :name)
+  ```
+
+  NOT NULL makes this an error if the document is not there. If the column accepts NULL,
+  or is an INTEGER PRIMARY KEY of SQLite, which gets a new number instead, only
+  `INSERT ... SELECT d.id, ... FROM documents d WHERE ...` is accepted. It adds no row then,
+  and `Exec` returns 0. The parent must not come from an outer join, and there can be no
+  aggregate function without GROUP BY, and no ROLLUP: these give NULL after all.
+- UPDATE cannot change the link, also not as `rowid` in SQLite. `ON CONFLICT DO UPDATE` needs
+  `WHERE attachments.document_id = excluded.document_id`. `ON CONFLICT DO SELECT` of
+  PostgreSQL 19 is rejected for tables under `require` and `through`.
+
+What the settings themselves must satisfy:
+
+- The column under `through` has a foreign key of its own to a table that is not shared.
+- The column under `require` has no foreign key to such a table, unless that is the tenant
+  column there, as in `documents.org_id` and `orgs.id`. `document_id = :document_id` says
+  nothing about the tenant.
+- A shared table has no foreign key to a table that is not shared. If every tenant may see
+  the rows, list the column too: `"shared": ["users", "users.last_document_id"]`.
+- Views need no entry: one that shows rows of a table under `require` or `through` is
+  rejected where it is used, until it is listed under `require` with its own column.
+  The same goes for partitions; list the partitioned table. A table that inherits from a
+  shared one needs an entry of its own.
+
+#### Row-level security
+
+If PostgreSQL chooses the rows of a table itself, sqlopt leaves it to PostgreSQL. A table
+needs no entry, and queries no condition, if
+
+- row-level security is enabled in the schema, and there is a policy;
+- no policy for everybody is just `true`, or a restrictive policy for all commands limits it.
+
+It counts as a parent whose rows are chosen already, so children without policies are
+listed under `through`. A view of such a table needs `security_invoker = true`, because
+otherwise the rights of its owner count.
+
+PostgreSQL ignores policies, without an error, for superusers, for roles with `BYPASSRLS` and,
+without `FORCE ROW LEVEL SECURITY`, for the owner of the table. `db.Check` finds that out for
+the role it is connected with, and also looks for policies of that role that are always true.
+**An application that relies on policies must call it.**
+
+If such a table is listed, its policies do not count and the setting does. That is for
+defence in depth, and for applications whose role is not subject to the policies.
+
+sqlopt does not judge what a policy says. The tenant can be a setting of the transaction:
+
+```sql
+-- name: SetOrg :one
+SELECT set_config('app.org_id', CAST(CAST(:org_id AS bigint) AS text), true) AS org_id;
+```
+
+With `USING (org_id = current_setting('app.org_id')::bigint)`, a query outside such a
+transaction is an error and shows nothing.
 
 ## What the database confirms
 
@@ -620,6 +711,8 @@ What to know about the theorems on whole queries:
 
 - P9 is about one tenant. If a query compares listed tables with two different values,
   such as `:org` and `:other`, it shows rows of both.
+- P9 is about tables under `require`. For tables under `through` there are random tests on
+  the databases but no proof, and row-level security is the work of PostgreSQL.
 - P9 is about SELECT. For the rows that an `ON CONFLICT` changes, there is a rule but no proof.
 - P3 leaves LIMIT and DISTINCT ON aside: with fewer rows to choose from, they can pick
   another one. It is still a row that the query without LIMIT shows.
@@ -644,6 +737,10 @@ What to know about the theorems on whole queries:
   and their order must be what a plain Go evaluation gives.
 - Random whole queries run on two databases that differ only in rows of other tenants.
   The results must be equal, and forgetting a permission must not add a row.
+- Random queries join parents and children, rightly and wrongly, on two databases that
+  differ only in rows of another tenant. What sqlopt accepts must give the same rows. On
+  PostgreSQL this also runs with a policy instead of a condition. Random changes must
+  leave the rows of the other tenant as they are.
 - Small random queries put permissions where they could do harm: below NOT, in outer joins, in
   subqueries that are counted, behind aliases. Many are rejected; those that are
   accepted run on several small databases, and must have the same two properties. The
@@ -700,6 +797,11 @@ What to know about the theorems on whole queries:
   query has a condition with a value that is always there. That can also be a permission
   without markers, `(d.owner_id = :viewer_id OR d.visibility = 'org')`, the tenant of a table that is not
   listed under `require`, or `(:title IS NULL OR d.title = :title)`.
+- That a table under `shared` really belongs to no tenant.
+- That a row refers only to rows of its own tenant, if it has the tenant itself: a comment of
+  tenant 2 can be stored for a document of tenant 1. No query shows it to tenant 1, but
+  only a foreign key over both columns, `(org_id, document_id)`, prevents it.
+- That policies of row-level security say what you meant.
 - Conditions and aggregates hidden in database functions and triggers, or missing in a view that is listed
   under `require`.
 - That a value in the result is the same without a permission. `SELECT (SELECT count(*)

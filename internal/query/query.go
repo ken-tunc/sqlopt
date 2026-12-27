@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ken-tunc/sqlopt/internal/rt"
+	"github.com/ken-tunc/sqlopt/internal/schema"
 )
 
 // Options say how to read a file and what to insist on.
@@ -13,6 +14,11 @@ type Options struct {
 	// Require maps a table to the column that every use of it must compare
 	// with a value. Tables are named without a schema; case does not matter.
 	Require map[string]string
+	// Through maps a table without such a column to the foreign key that leads to
+	// its parent. Every use must be tied to a use of the parent.
+	Through map[string]schema.Link
+	// Guarded tables need no condition: the database chooses their rows.
+	Guarded map[string]bool
 }
 
 // Query is one checked query.
@@ -38,16 +44,22 @@ type Fragment struct {
 
 // Parse reads a file and checks the rules of SPEC.md that need no database.
 func Parse(file, src string, o Options) ([]*Query, error) {
-	req := map[string]string{}
+	req := listed{require: map[string]string{}, through: map[string]schema.Link{}, guarded: map[string]bool{}}
 	for table, column := range o.Require {
 		if strings.Contains(table, ".") {
 			return nil, fmt.Errorf("require: write %q without the schema; it applies to every schema", table)
 		}
 		table = strings.ToLower(table)
-		if old, ok := req[table]; ok && old != column {
+		if old, ok := req.require[table]; ok && old != column {
 			return nil, fmt.Errorf("require: %q is listed twice with different columns; case does not matter", table)
 		}
-		req[table] = column
+		req.require[table] = column
+	}
+	for table, link := range o.Through {
+		req.through[strings.ToLower(table)] = link
+	}
+	for table := range o.Guarded {
+		req.guarded[strings.ToLower(table)] = !req.has(table)
 	}
 	raws, err := lexFile(file, src, o.Lex)
 	if err != nil {
@@ -68,6 +80,7 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 		for _, check := range []func() error{
 			func() error { return c.required(req) },
 			func() error { return c.upserts(req) },
+			func() error { return c.children(req) },
 			c.guardWrites,
 			c.findFilters, // after required
 		} {

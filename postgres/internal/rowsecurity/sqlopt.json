@@ -1,0 +1,11 @@
+{
+  "schema": "schema.sql",
+  "queries": "queries",
+  "out": "gen",
+  "package": "gen",
+  "import": "github.com/ken-tunc/sqlopt/postgres/internal/rowsecurity/gen",
+  "through": {"attachments": "document_id"},
+  "shared": ["users"],
+  "types": {"documents.org_id": "OrgID"},
+  "allow_dirs": ["../.."]
+}

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"testing"
@@ -55,6 +56,29 @@ func TestWrites(t *testing.T)      { property.Writes(t, opener) }
 func TestFilters(t *testing.T)     { property.Filters(t, opener(t)) }
 func TestUnconnected(t *testing.T) { property.Unconnected(t, opener(t)) }
 func TestConnections(t *testing.T) { property.Connections(t, opener(t)) }
+func TestChildren(t *testing.T)    { property.Children(t, opener(t), false) }
+
+// TestGuardedChildren leaves the tenant of docs to row-level security.
+func TestGuardedChildren(t *testing.T) {
+	property.Children(t, func(ddl string) property.DB {
+		d := opener(t)(ddl + `ALTER TABLE docs ENABLE ROW LEVEL SECURITY;
+			CREATE POLICY tenant ON docs USING (org = 1);`)
+		if table := d.Session.Catalog().Table("docs"); !table.Guarded {
+			t.Fatal("docs is not guarded")
+		}
+		run := d.Run
+		d.Run = func(sql string, args []any) ([][]string, error) {
+			if _, err := run("SET ROLE pg_read_all_data", nil); err != nil { // superusers see everything
+				return nil, err
+			}
+			rows, err := run(sql, args)
+			_, reset := run("RESET ROLE", nil)
+			return rows, errors.Join(err, reset)
+		}
+		return d
+	}, true)
+}
+func TestChildWrites(t *testing.T) { property.ChildWrites(t, opener(t)) }
 
 func open(t *testing.T, ddl string) *session {
 	t.Helper()

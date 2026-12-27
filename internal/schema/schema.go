@@ -38,6 +38,18 @@ type Table struct {
 	ForeignKeys []ForeignKey
 	Replaces    bool     // writing a row can delete others that conflict with it
 	Reads       []string // tables whose rows it shows: those behind a view, partitions and their parents
+	Named       []string // those of Reads that a view, or a view behind it, names itself
+	Numbered    string   // column in which the database stores a new number instead of NULL
+	View        bool
+	Invoker     bool // a view that reads with the rights of whoever uses it
+	Below       bool // a partition, or a table that inherits from another
+	Partition   bool // only the former, which has no columns of its own
+	// Guarded tells that row-level security chooses the rows, and Open that it is
+	// on but lets everything or nothing through.
+	Guarded, Open bool
+	// Path is how the database finds the table: "docs", or "app"."docs". Only
+	// databases with row-level security have it.
+	Path string
 }
 
 // ForeignKey says that Columns hold the values of Refs in Table.

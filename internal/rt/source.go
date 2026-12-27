@@ -32,3 +32,8 @@ var TimeSource []byte
 //
 //go:embed reuse.go
 var ReuseSource []byte
+
+// RowSecuritySource is copied too if tables rely on row-level security.
+//
+//go:embed rowsecurity.go
+var RowSecuritySource []byte

@@ -330,7 +330,7 @@ func (s *session) loadTable(original string, view bool, ddl string) error {
 	if s.cat.Table(name) != nil {
 		return fmt.Errorf("two tables are called %s; sqlopt ignores the case of all letters", name)
 	}
-	t := schema.Table{Name: name}
+	t := schema.Table{Name: name, View: view}
 	s.views[name] = view
 	// A primary key of one INTEGER column is the row number, which is never
 	// NULL, unless SQLite made an index for it. Other primary keys allow NULL.
@@ -352,7 +352,11 @@ func (s *session) loadTable(original string, view bool, ddl string) error {
 		if err != nil {
 			return err
 		}
-		t.Columns = append(t.Columns, schema.Column{Table: name, Name: c[0], Type: typ, NotNull: c[2] == "1" || c[3] != "0" && c[4] == "1"})
+		row := c[3] != "0" && c[4] == "1"
+		t.Columns = append(t.Columns, schema.Column{Table: name, Name: c[0], Type: typ, NotNull: c[2] == "1" || row})
+		if row {
+			t.Numbered = c[0]
+		}
 		if c[3] != "0" {
 			keys[c[3]] = c[0]
 		}

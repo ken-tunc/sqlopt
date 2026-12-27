@@ -372,7 +372,45 @@ func (s *session) loadTables(ctx context.Context) error {
 			t.ForeignKeys = append(t.ForeignKeys, schema.ForeignKey{Columns: k.Columns, Table: k.Ref, Refs: k.Refs})
 		}
 	}
+	if err := s.loadSecurity(ctx, index); err != nil {
+		return err
+	}
 	return s.loadViews(ctx, index)
+}
+
+// loadSecurity finds out which tables are views, partitions or protected by
+// row-level security. A policy that is always true and for everybody protects
+// nothing, unless a restrictive one limits it. Policies for single roles are left
+// to DB.Check, which knows the role.
+func (s *session) loadSecurity(ctx context.Context, index map[uint32]int) error {
+	type security struct {
+		Rel                                     uint32
+		Path                                    string
+		View, Invoker, Below, Partition, On, OK bool
+	}
+	list, err := collect(ctx, s.conn, `WITH policy AS (
+			SELECT polrelid, polpermissive, polcmd, 0 = ANY(polroles) AS everybody,
+				coalesce(pg_get_expr(polqual, polrelid), '') AS used, coalesce(pg_get_expr(polwithcheck, polrelid), '') AS checked FROM pg_policy
+		)
+		SELECT c.oid AS rel, CASE WHEN n.nspname = 'public' THEN '' ELSE quote_ident(n.nspname) || '.' END || quote_ident(c.relname) AS path,
+		c.relkind IN ('v', 'm') AS view,
+		EXISTS (SELECT 1 FROM pg_options_to_table(c.reloptions) WHERE option_name = 'security_invoker' AND option_value::bool) AS invoker,
+		EXISTS (SELECT 1 FROM pg_inherits WHERE inhrelid = c.oid) AS below,
+		c.relispartition AS partition,
+		c.relrowsecurity AS on,
+		EXISTS (SELECT 1 FROM policy WHERE polrelid = c.oid AND polpermissive) AND (
+			NOT EXISTS (SELECT 1 FROM policy WHERE polrelid = c.oid AND polpermissive AND everybody AND 'true' IN (used, checked))
+			OR EXISTS (SELECT 1 FROM policy WHERE polrelid = c.oid AND NOT polpermissive AND everybody AND polcmd = '*' AND used NOT IN ('', 'true') AND checked <> 'true')
+		) AS ok
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`, pgx.RowToStructByName[security])
+	for _, x := range list {
+		if i, ok := index[x.Rel]; ok {
+			t := &s.cat.Tables[i]
+			t.View, t.Invoker, t.Below, t.Partition, t.Path = x.View, x.Invoker, x.Below, x.Partition, x.Path
+			t.Guarded, t.Open = x.On && x.OK, x.On && !x.OK
+		}
+	}
+	return err
 }
 
 // loadViews finds the tables behind every view, and the partitions and
@@ -383,6 +421,7 @@ func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
 	type read struct {
 		View  uint32
 		Table string
+		Named bool
 	}
 	reads, err := collect(ctx, s.conn, `WITH RECURSIVE direct AS (
 			SELECT DISTINCT r.ev_class AS view, d.refobjid AS rel FROM pg_rewrite r
@@ -395,10 +434,14 @@ func (s *session) loadViews(ctx context.Context, index map[uint32]int) error {
 		), every AS (
 			SELECT * FROM below UNION SELECT e.view, i.inhparent FROM every e JOIN pg_inherits i ON i.inhrelid = e.rel
 		)
-		SELECT e.view, c.relname::text AS "table" FROM every e JOIN pg_class c ON c.oid = e.rel WHERE e.rel <> e.view ORDER BY 1, 2`, pgx.RowToStructByName[read])
+		SELECT e.view, c.relname::text AS "table", (e.view, e.rel) IN (SELECT n.view, n.rel FROM named n) AS named FROM every e JOIN pg_class c ON c.oid = e.rel WHERE e.rel <> e.view ORDER BY 1, 2`, pgx.RowToStructByName[read])
 	for _, r := range reads {
 		if i, ok := index[r.View]; ok {
-			s.cat.Tables[i].Reads = append(s.cat.Tables[i].Reads, r.Table)
+			t := &s.cat.Tables[i]
+			t.Reads = append(t.Reads, r.Table)
+			if r.Named {
+				t.Named = append(t.Named, r.Table)
+			}
 		}
 	}
 	return err

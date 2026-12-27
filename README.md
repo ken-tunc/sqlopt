@@ -76,13 +76,17 @@ complete projects.
   "package": "gen",
   "import": "example.com/app/db/gen",
   "require": {"documents": "org_id"},
+  "through": {"attachments": "document_id"},
+  "shared": ["users"],
   "types": {"documents.org_id": "OrgID"}
 }
 ```
 
 | Setting | Meaning |
 |---|---|
-| `require` | table and column: every query that uses the table must compare the column with a value |
+| `require` | table and its tenant column: every query that uses the table must compare the column with a value |
+| `through` | table without a tenant column, and its foreign key: every use must be joined with the parent |
+| `shared` | tables that belong to no tenant; `["*"]` if the application has no tenants |
 | `types` | Go types for keys that have no foreign key |
 | `json` | Go types for JSON columns, such as `"documents.meta": "example.com/app/docmeta.Meta"` |
 | `sampled` | queries with too many combinations to check them all |
@@ -102,6 +106,11 @@ Go 1.27 or later.
 For SQLite, use `sqlopt-sqlite` from the directory `sqlite`. It needs no server and
 no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
 [SPEC.md](SPEC.md#sqlite) has the details.
+
+Every table must be under `require`, `through` or `shared`, so that a new one cannot be
+forgotten. Tables that PostgreSQL protects with row-level security need no entry and no
+conditions; call `db.Check` at startup then, which fails if the role of the application is
+not subject to the policies. [SPEC.md](SPEC.md#whose-rows-a-table-has) has the rules.
 
 A column listed under `json` is read and stored as your own struct. A document with a
 field that the struct does not have is an error, so nothing is lost when you write it
