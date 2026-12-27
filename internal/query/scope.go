@@ -11,10 +11,13 @@ type tableRef struct {
 	table    string // "" for a subquery or function
 	alias    string
 	pos      int  // index of the first token of the join (or of the relation)
+	rel      span // a subquery or function without its alias
 	nullable bool // on the nullable side of an outer join
 	outer    bool // joined with RIGHT or FULL: its ON does not filter
 	on       span // ON condition, empty when absent
+	inner    bool // the ON filters: that of an inner join, on no side that can be NULL
 	renamed  bool // d(a, b): the columns have other names than in the table
+	schema   bool // written with a schema, so it is no common table expression
 }
 
 type span struct{ lo, hi int }
@@ -27,6 +30,7 @@ type arm struct {
 	lo, hi int
 	refs   []*tableRef
 	where  span
+	list   span   // what SELECT or VALUES returns
 	except bool   // on the right of an EXCEPT
 	target string // table of an INSERT or UPDATE OR REPLACE
 	// columns are those that an INSERT names, if it does.
@@ -47,6 +51,7 @@ type arm struct {
 type cte struct {
 	name string
 	span
+	scope     span // the statement that can read it
 	recursive bool
 	marked    bool // contains markers, directly or through another cte
 	or        bool // the same for markers on OR conditions
@@ -342,6 +347,8 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			if a.replace {
 				a.target = a.refs[0].table
 			}
+		case "select":
+			a.list = span{cl.body, cl.hi}
 		case "from", "using":
 			if err := c.relations(cl.body, cl.hi, a); err != nil {
 				return err
@@ -355,7 +362,7 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 				if it.lo < it.hi && c.toks[it.lo].kind == tString { // SQLite reads a name here
 					return c.fail(it.lo, "write the name %s without single quotes", c.toks[it.lo].text)
 				}
-				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, recursive: recursive, marked: c.marked(it.lo, it.hi)})
+				c.ctes = append(c.ctes, &cte{name: c.id(it.lo), span: it.span, scope: span{lo, hi}, recursive: recursive, marked: c.marked(it.lo, it.hi)})
 			}
 		case "on":
 			conflict, update = true, false
@@ -387,6 +394,9 @@ func (c *compiler) analyze(lo, hi int, parent *arm) error {
 			a = &arm{parent: parent, stmt: lo, lo: cl.lo, hi: hi, condition: a.condition, except: a.except || cl.kw == "except", target: a.target, columns: a.columns, as: a.as}
 			c.arms = append(c.arms, a)
 			conflict, update = false, false
+		}
+		if (cl.kw == "" || setOps[cl.kw]) && c.word(cl.body, "values") {
+			a.list = span{cl.body, cl.hi}
 		}
 		if err := c.nested(cl.body, cl.hi, a); err != nil {
 			return err
@@ -484,8 +494,11 @@ func (c *compiler) relations(lo, hi int, a *arm) error {
 		}
 		a.refs[before].on, a.refs[before].outer = on, right
 		for i, r := range a.refs[first:] {
-			r.nullable = r.nullable || right && first+i < before || left && first+i >= before
+			if right && first+i < before || left && first+i >= before {
+				r.nullable, r.inner = true, false
+			}
 		}
+		a.refs[before].inner = !left && !right
 	}
 	return nil
 }
@@ -517,10 +530,12 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 		if end != c.match[i] {
 			return i, c.fail(i, "one table expected in ONLY (...)")
 		}
+		r.schema = end > i+2
 		r.table, r.alias, i = name, name, end+1
 	case c.isStatement(i):
 		c.derived[i] = true
-		i = c.match[i] + 1
+		r.rel = span{i, c.match[i] + 1}
+		i = r.rel.hi
 	case c.punct(i, "("): // (a JOIN b ON ...)
 		n := len(a.refs)
 		if err := c.relations(i+1, c.match[i], a); err != nil {
@@ -534,11 +549,13 @@ func (c *compiler) relation(i, hi int, a *arm, pos int) (int, error) {
 		return i, c.fail(i, "relation expected, found %q", c.toks[i].text)
 	default:
 		c.read[i] = true
+		r.schema = c.punct(i+1, ".")
 		r.table, i = c.dotted(i)
 		r.alias = r.table
 		if c.punct(i, "(") { // a function
 			a.arguments = append(a.arguments, span{i, c.match[i]})
-			r.table, i = "", c.match[i]+1
+			r.rel = span{i, c.match[i] + 1}
+			r.table, i = "", r.rel.hi
 			if c.word(i, "with") && c.word(i+1, "ordinality") {
 				i += 2
 			}

@@ -123,6 +123,18 @@ UPDATE docs SET
   -- @opt Rest
   due_at = :due_at, last_mood = :last_mood, moods = :moods, data = :data, tags = :tags, mood = :mood
 WHERE id = :id;
+
+-- name: Copy :exec
+INSERT INTO notes (body)
+SELECT d.title FROM docs d WHERE
+  -- @opt Titled
+  d.title = :title
+  -- @opt Untagged
+  AND d.tags IS NULL
+UNION ALL
+SELECT n.body FROM notes n WHERE
+  -- @opt Written
+  n.body = :body;
 `
 
 var (

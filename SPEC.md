@@ -33,6 +33,47 @@ The file is valid SQL with every fragment present.
 - `ASC` or `DESC` written in the SQL fixes the direction. `NULLS FIRST` and
   `NULLS LAST` are kept.
 
+### Forgotten filters
+
+If a query has optional filters and no other, Go code must choose one. Otherwise `All`,
+`One` and `Exec` return an error that names them, and nothing is sent to the database:
+
+```go
+q := db.SearchDocs(orgID)
+if title != "" {
+	q.TitleLike(title)
+} else {
+	q.Everything() // every document of the tenant is meant
+}
+```
+
+`Everything` exists only for these queries. It takes nothing away: chosen filters,
+permissions and conditions without a marker still apply. So better call it only where no
+filter is chosen, as above. Called every time, it hides a filter that is forgotten.
+
+| Part of the query | Counts as |
+|---|---|
+| condition without a marker that uses a value, in WHERE, HAVING or the ON of an inner JOIN | a filter that is always there: nothing has to be chosen |
+| the same, comparing a table listed under `require` with its tenant | nothing |
+| condition without a marker and without a value, such as `d.deleted_at IS NULL` or `TRUE` | nothing |
+| `@opt` on a condition of an AND, with or without a value | optional filter |
+| `@opt` on an inner JOIN that uses a value | optional filter |
+| `@opt` on an inner JOIN without a value | nothing: often it is there to sort by |
+| permissions: an OR with at least one marker | nothing: they say who may see a row, not which rows are wanted |
+| function in FROM that uses a value, such as `unnest(:ids)` | like a condition |
+| subquery in FROM, after EXISTS or after IN, and common table expression | what is inside counts |
+| value that a subquery after IN returns, such as `IN (SELECT unnest(:ids))` or `IN (VALUES (:a))` | like a condition |
+| ON of a LEFT JOIN, and the side of an outer join that can be NULL | nothing: the rows of the other side stay |
+| ORDER BY, `@sort`, LIMIT, SET, any other select list | nothing |
+
+- Each side of a UNION or INTERSECT needs a filter of its own. A side without any optional
+  filter needs none: there is nothing to forget.
+- This also goes for UPDATE, DELETE and INSERT ... SELECT, below WITH too. G8 asks for a value there,
+  but the tenant is enough for it.
+- A value that is compared with the tenant column of a listed table is that of the tenant
+  wherever it is used.
+- A FULL JOIN needs a filter in WHERE, even if both sides have one.
+
 ## Rejected before any code is generated
 
 `internal/query` enforces G1 to G8 from the text. `internal/check` enforces G9
@@ -507,6 +548,9 @@ What to know about the theorems on whole queries:
   `SQLOPT_SCALE=10 make sqlite` runs ten times as many of both.
 - Random permission groups run on every database: rows of other tenants never appear,
   no permission gives no row, and forgetting one never adds a row (P1 to P3).
+- Random queries whose filters let no row through, and whose other conditions let every row
+  through, run on every database. A selection must be an error exactly if a side of a UNION
+  has rows that would be gone with every name selected.
 - Random joins, subqueries and aggregates run on every database: a result column that is not a
   pointer is never NULL.
 - Random values of every supported type go through the real driver and back.
@@ -538,8 +582,10 @@ What to know about the theorems on whole queries:
 ## Not guaranteed
 
 - That the SQL says what you meant.
-- That a forgotten filter outside a permission group keeps the result small.
-  Only required conditions are always there.
+- That every forgotten filter is noticed. It is not if another filter is chosen, or if the
+  query has a condition with a value that is always there. That can also be a permission
+  without markers, `(d.owner_id = :viewer_id OR d.visibility = 'org')`, the tenant of a table that is not
+  listed under `require`, or `(:title IS NULL OR d.title = :title)`.
 - Conditions and aggregates hidden in database functions and triggers, or missing in a view that is listed
   under `require`.
 - That a value in the result is the same without a permission. `SELECT (SELECT count(*)

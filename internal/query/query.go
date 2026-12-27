@@ -69,6 +69,7 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 			func() error { return c.required(req) },
 			func() error { return c.upserts(req) },
 			c.guardWrites,
+			c.findFilters, // after required
 		} {
 			if err := check(); err != nil {
 				return nil, err
@@ -82,6 +83,10 @@ func Parse(file, src string, o Options) ([]*Query, error) {
 	}
 	return qs, nil
 }
+
+// Filters returns lists of fragments. The query shows everything unless at least
+// one of each list is selected.
+func (q *Query) Filters() [][]int { return q.c.filters }
 
 // Template returns the form that package rt renders.
 func (q *Query) Template(placeholder string) *rt.Query { return q.c.query(placeholder) }

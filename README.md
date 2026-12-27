@@ -32,12 +32,18 @@ if folderID != nil {
 	in := q.InFolder(*folderID)
 	in.AddedSince(since) // exists only after InFolder
 	q.OrderBy(in.Sort.AddedAt.Desc())
+} else {
+	q.Everything() // without it, a query without a filter is an error
 }
 docs, err := q.All(ctx)
 ```
 
 `orgID` is an `OrgID` and `folderID` a `FolderID`: types that sqlopt generates, so
 that swapped arguments do not compile.
+
+If all filters of a query are optional and none is chosen, the query is an error, because
+a forgotten filter would show every row. `Everything` says that every row is meant.
+[SPEC.md](SPEC.md#forgotten-filters) says what counts as a filter.
 
 A transaction takes options, such as the isolation level:
 
@@ -106,7 +112,7 @@ what an author, human or AI, would have to change to get around the checks.
 
 - **Safe by default, whoever writes the code.** Go code can select fragments and
   pass values. It cannot pass SQL. Forgetting a permission shows fewer rows, not
-  more.
+  more. Forgetting all filters is an error.
 - **Checked against the real database.** Types come from the database, and it
   confirms how every fragment was cut.
 - **Few dependencies.** The core and the generated code use the standard library;

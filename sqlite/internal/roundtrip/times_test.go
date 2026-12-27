@@ -71,6 +71,7 @@ func TestTimes(t *testing.T) {
 	}
 	for range 300 {
 		q := db.FindTimes()
+		q.Everything() // the selection may be empty
 		want := slices.Clone(rows)
 		keep := func(f func(gen.Time) bool) {
 			want = slices.DeleteFunc(want, func(a gen.Time) bool { return !f(a) })
