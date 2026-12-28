@@ -371,6 +371,37 @@ func vet(t *testing.T, files map[string][]byte) {
 	}
 }
 
+// TestUUID checks that a key that is a UUID keeps the methods of uuid.UUID, and that
+// only the files that need them import more packages.
+func TestUUID(t *testing.T) {
+	id := schema.Type{DB: "uuid", Go: "uuid.UUID"}
+	in := input(File{Name: "keys.sql", Queries: results(t, "-- name: ByKey :exec\nDELETE FROM docs WHERE id = :id", nil, map[string]check.Value{"id": {Type: id, ID: "DocID"}})},
+		File{Name: "plain.sql", Queries: results(t, "-- name: ByBatch :exec\nDELETE FROM docs WHERE batch = :batch AND part = ANY(:parts)", nil,
+			map[string]check.Value{"batch": {Type: id}, "parts": {Type: array(id)}})})
+	in.Catalog = &schema.Catalog{Tables: []schema.Table{table("docs", col("id", id), null("batch", id), col("part", id), col("data", data))}}
+	in.IDs = schema.IDs{"docs.id": "DocID"}
+	in.Docs = schema.Docs{"docs.data": {Import: "example.com/uuid", Package: "uuid", Name: "Meta"}}
+	files, err := Generate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]string{
+		"models.go": {"\"database/sql\"\n", "\"database/sql/driver\"\n", "\t\"uuid\"\n", "uuid2 \"example.com/uuid\"\n", "Batch *uuid.UUID\n", "Data  uuid2.Meta\n",
+			"type DocID uuid.UUID\n", "func (id DocID) String() string", "func (id DocID) MarshalText() ", "func (id *DocID) UnmarshalText(", "func (id DocID) Value() ", "func (id *DocID) Scan("},
+		"keys_sql.go":  {"ByKey(id DocID)"},
+		"plain_sql.go": {"ByBatch(batch uuid.UUID, parts []uuid.UUID)", "\t\"uuid\"\n", "rt.Array(parts)"},
+	} {
+		for _, w := range want {
+			if !strings.Contains(string(files[name]), w) {
+				t.Errorf("no %q in %s:\n%s", w, name, files[name])
+			}
+		}
+	}
+	if strings.Contains(string(files["keys_sql.go"]), `"uuid"`) {
+		t.Errorf("uuid is imported but not used:\n%s", files["keys_sql.go"])
+	}
+}
+
 // TestRenamed uses the names that would mislead: a result column keeps the type
 // of the column it comes from, whatever AS calls it.
 func TestRenamed(t *testing.T) {

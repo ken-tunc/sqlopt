@@ -177,3 +177,23 @@ ORDER BY
   -- @sort ID
   r.id
 LIMIT :limit;
+
+-- name: AddPaper :one
+INSERT INTO papers (id, org_id, up_id, batch) VALUES (:id, :org_id, :up_id, :batch) RETURNING *;
+
+-- name: FindPapers :many
+SELECT * FROM papers
+WHERE org_id = :org_id
+  -- @opt In
+  AND id = ANY(:ids)
+  -- @opt Below
+  AND up_id = :up_id
+  -- @opt InBatches
+  AND batch = ANY(:batches)
+ORDER BY id;
+
+-- name: PaperIDs :one
+SELECT array_agg(id ORDER BY id) AS ids, count(*) AS n FROM papers WHERE org_id = :org_id;
+
+-- name: PaperByText :one
+SELECT id, id::text AS shown FROM papers WHERE org_id = :org_id AND id::text = :shown;

@@ -405,6 +405,10 @@ needs real data. For each query:
 - A nil slice is an empty array or an empty `bytea`, except where the value may be
   NULL. For a multirange, nil is an error instead, see [Ranges](#ranges).
 - `numeric` is a `string`: Go has no decimal type, and a float loses digits.
+- `uuid` is the `uuid.UUID` of the standard library. A key that is a `uuid` has a type of
+  its own, made with `DocumentID(uuid.New())`. It has the methods for text and JSON, but not
+  `Compare`, which `uuid.UUID(id)` has. The zero value is a UUID of zeros and is stored
+  like any other, except for a [tenant](#where-the-tenant-comes-from), where it is an error.
 - `timestamp` and `date` have no time zone. The clock time of a `time.Time` is
   stored as it is; what comes back is in UTC.
 - Types without a Go counterpart are an error where a query uses them.

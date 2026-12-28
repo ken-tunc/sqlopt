@@ -62,6 +62,7 @@ func TestFindIDs(t *testing.T) {
 	}{
 		{"keys", []Table{docs, table("users", "user_id string"), table("countries", "code string"), table("logs", "at time.Time")}, nil,
 			"map[countries.code:CountryCode docs.id:DocID users.user_id:UserID]"},
+		{"uuid", []Table{table("a", "id uuid.UUID")}, nil, "map[a.id:AID]"},
 		{"numbers", []Table{table("a", "id int16"), table("b", "id int32")}, nil, "map[a.id:AID b.id:BID]"},
 		{"other types", []Table{enum, array, table("c", "id bool")}, nil, "map[]"},
 		{"composite", []Table{docs, pair}, nil, "map[docs.id:DocID pairs.a:DocID]"},

@@ -4,6 +4,7 @@ package rt
 
 import (
 	"database/sql"
+	"encoding"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -83,6 +84,9 @@ func parse(v reflect.Value, s string) (err error) {
 		f, err = strconv.ParseFloat(s, v.Type().Bits())
 		v.SetFloat(f)
 	default:
+		if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok { // a UUID
+			return u.UnmarshalText([]byte(s))
+		}
 		err = fmt.Errorf("array of %s is not supported", v.Type())
 	}
 	return err

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"uuid"
 )
 
 type mood string
@@ -18,6 +19,7 @@ func TestArray(t *testing.T) {
 		{Array([]float64{1.5}), `{"1.5"}`},
 		{Array([]string{}), `{}`},
 		{Array[string](nil), `{}`},
+		{Array([]uuid.UUID{uuid.Max()}), `{"ffffffff-ffff-ffff-ffff-ffffffffffff"}`},
 		{NullArray[string](nil), nil},
 		{NullArray([]string{}), `{}`},
 		{NullArray([]string{"NULL"}), `{"NULL"}`},
@@ -69,6 +71,8 @@ func TestScanArray(t *testing.T) {
 		{scan[string], `{"a}`, nil},
 		{scan[string], `{"a\}`, nil},
 		{scan[string], int64(1), nil},
+		{scan[uuid.UUID], "{ffffffff-ffff-ffff-ffff-ffffffffffff,00000000-0000-0000-0000-000000000000}", []uuid.UUID{uuid.Max(), uuid.Nil()}},
+		{scan[uuid.UUID], "{ffffffff}", nil},
 		{scan[struct{}], "{a}", nil},
 	} {
 		got, err := c.scan(c.src)

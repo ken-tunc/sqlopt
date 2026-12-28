@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen"
 	"github.com/ken-tunc/sqlopt/postgres/internal/testdb"
@@ -61,7 +62,9 @@ func random(r *rand.Rand, column string, t reflect.Type) reflect.Value {
 	case "ANumeric":
 		v = pick(r, "0", "-0.10", "123456789012345678901234567890.123456789012345678901234567890", "NaN", fmt.Sprintf("%d.%03d", r.Int63(), r.Intn(1000)))
 	case "AUUID":
-		v = fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", r.Uint32(), r.Intn(1<<16), r.Intn(1<<16), r.Intn(1<<16), r.Int63n(1<<48))
+		var u uuid.UUID
+		r.Read(u[:])
+		v = pick(r, u, uuid.Nil(), uuid.Max())
 	case "ATimestamptz":
 		v = time.UnixMicro(r.Int63n(4e15) - 1e15).In(pick(r, time.UTC, time.FixedZone("x", 9*3600+1800)))
 	case "ATimestamp":
