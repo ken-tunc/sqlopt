@@ -46,7 +46,7 @@ func (db *DB) Close() error { return db.pool.Close() }
 // Check prepares every query. Call it at startup: it fails if the database
 // does not have the schema this code was generated for.
 func (db *DB) Check(ctx context.Context) error {
-	return rt.Check(ctx, db.pool, []*rt.Query{queryAddRequired, queryFindRequired, queryAddOptional, queryAddRequiredList, queryFindRequiredList, queryAddOptionalList, queryAddDocument, queryPutDocument, queryChangeDocument, queryFindDocument, querySetDocumentUnchecked, queryGetDocument, queryAddRange, queryFindRange, queryDescribeRange, queryCovering, queryBoundOf, queryReadRange, queryAddRangeList, queryFindRangeList, queryUnnestRangeList, queryRangeListContains, queryFreeTime, queryReceived})
+	return rt.Check(ctx, db.pool, []*rt.Query{queryAddRequired, queryFindRequired, queryAddOptional, queryAddRequiredList, queryFindRequiredList, queryAddOptionalList, queryAddDocument, queryPutDocument, queryChangeDocument, queryFindDocument, querySetDocumentUnchecked, queryGetDocument, queryAddRange, queryFindRange, queryDescribeRange, queryCovering, queryBoundOf, queryReadRange, queryAddRangeList, queryFindRangeList, queryUnnestRangeList, queryRangeListContains, queryFreeTime, queryReceived, queryAddPaper, queryFindPapers, queryPaperIDs, queryPaperByText})
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back
@@ -64,6 +64,41 @@ func (db *DB) Tx(ctx context.Context, fn func(*Tx) error, options ...TxOption) e
 // TxOption is a setting for one transaction, passed to DB.Tx. It is one of the
 // constants below; anything else is an error before the transaction starts.
 type TxOption string
+
+// TenantQueries holds the queries about the rows of one tenant, and those that
+// need no tenant.
+type TenantQueries struct {
+	Queries
+	tenant OrgID
+}
+
+// TenantDB is the database for one tenant. There is no way from it to another one.
+type TenantDB struct {
+	TenantQueries
+	pool *sql.DB
+}
+
+// TenantTx is a transaction for one tenant.
+type TenantTx struct{ TenantQueries }
+
+// ForTenant returns the queries for one tenant. Pass an ID that has been verified,
+// such as that of a signed token, and never one that the user has sent. Only the
+// packages listed under tenant_from in sqlopt.json may call it. The zero value is an
+// error when a query runs.
+func (db *DB) ForTenant(tenant OrgID) *TenantDB {
+	return &TenantDB{TenantQueries{db.Queries, tenant}, db.pool}
+}
+
+// ForTenant is like DB.ForTenant, in this transaction.
+func (tx *Tx) ForTenant(tenant OrgID) *TenantTx {
+	return &TenantTx{TenantQueries{tx.Queries, tenant}}
+}
+
+// Tx is like DB.Tx, for this tenant.
+func (db *TenantDB) Tx(ctx context.Context, fn func(*TenantTx) error, options ...TxOption) error {
+	all := &DB{db.Queries, db.pool}
+	return all.Tx(ctx, func(tx *Tx) error { return fn(tx.ForTenant(db.tenant)) }, options...)
+}
 
 // Every TxOption there is.
 const (

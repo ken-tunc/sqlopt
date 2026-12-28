@@ -205,7 +205,7 @@ var goTypes = map[string]string{
 	"int2": "int16", "int4": "int32", "int8": "int64", "float4": "float32", "float8": "float64", "bool": "bool",
 	"text": "string", "varchar": "string", "bpchar": "string", "citext": "string", "name": "string",
 	"numeric": "string", // Go has no decimal type, and a float would lose digits
-	"uuid":    "string", "timestamptz": "time.Time", "timestamp": "time.Time", "date": "time.Time",
+	"uuid":    "uuid.UUID", "timestamptz": "time.Time", "timestamp": "time.Time", "date": "time.Time",
 	"bytea": "[]byte", "json": "[]byte", "jsonb": "[]byte",
 }
 

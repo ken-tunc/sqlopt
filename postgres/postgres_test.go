@@ -81,14 +81,14 @@ CREATE AGGREGATE other."Äsum" (int) (SFUNC = int4pl, STYPE = int);
 enum mood [sad ok]
 names key [] reads [posts recent users] refs []
   mail work = "string" "" array:false notnull:false
-  id uuid = "string" "" array:false notnull:false
+  id uuid = "uuid.UUID" "" array:false notnull:false
 orgs key [id] reads [] refs []
   id bigint = "int64" "" array:false notnull:true
 parts key [] reads [] refs []
   id integer = "int32" "" array:false notnull:true
 posts key [id] reads [] refs [{[nr org] users [nr org]}]
   up bigint = "int64" "" array:false notnull:false
-  id uuid = "string" "" array:false notnull:true
+  id uuid = "uuid.UUID" "" array:false notnull:true
   org bigint = "int64" "" array:false notnull:true
   nr integer = "int32" "" array:false notnull:false
   m mood = "string" "mood" array:false notnull:false
@@ -109,7 +109,7 @@ posts key [id] reads [] refs [{[nr org] users [nr org]}]
   own floats = "" "" array:false notnull:false
   d stay = "pgrange.Range[time.Time]" "" array:false notnull:false
 recent key [] reads [posts] refs []
-  id uuid = "string" "" array:false notnull:false
+  id uuid = "uuid.UUID" "" array:false notnull:false
   org bigint = "int64" "" array:false notnull:false
 stored key [] reads [] refs []
   one integer = "int32" "" array:false notnull:false

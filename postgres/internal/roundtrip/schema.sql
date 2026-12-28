@@ -139,3 +139,12 @@ CREATE TABLE range_lists (
   other_multi shifts,
   other_list numrange[]
 );
+
+-- Keys that are UUIDs get Go types of their own, and one of them is a tenant.
+CREATE DOMAIN paper_key AS uuid;
+CREATE TABLE papers (
+  id paper_key PRIMARY KEY,
+  org_id uuid NOT NULL,
+  up_id paper_key REFERENCES papers,
+  batch uuid
+);

@@ -3,15 +3,63 @@
 package gen
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"github.com/ken-tunc/sqlopt/internal/testdoc"
 	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/pgrange"
 	"time"
+	"uuid"
 )
 
 // DocumentID is the type of these columns:
 //
 //   - documents.id
 type DocumentID int32
+
+// PaperID is the type of these columns:
+//
+//   - papers.id
+//   - papers.up_id
+type PaperID uuid.UUID
+
+// String returns the usual form, such as f81d4fae-7dec-11d0-a765-00a0c91e6bf6.
+func (id PaperID) String() string { return uuid.UUID(id).String() }
+
+// MarshalText implements encoding.TextMarshaler, for JSON among others.
+func (id PaperID) MarshalText() ([]byte, error) { return uuid.UUID(id).MarshalText() }
+
+// UnmarshalText implements encoding.TextUnmarshaler. It accepts what uuid.Parse does.
+func (id *PaperID) UnmarshalText(b []byte) error { return (*uuid.UUID)(id).UnmarshalText(b) }
+
+// Value implements driver.Valuer.
+func (id PaperID) Value() (driver.Value, error) { return id.String(), nil }
+
+// Scan implements sql.Scanner.
+func (id *PaperID) Scan(src any) error {
+	return sql.ConvertAssign(driver.ScanContext{}, (*uuid.UUID)(id), src)
+}
+
+// OrgID is the type of these columns:
+//
+//   - papers.org_id
+type OrgID uuid.UUID
+
+// String returns the usual form, such as f81d4fae-7dec-11d0-a765-00a0c91e6bf6.
+func (id OrgID) String() string { return uuid.UUID(id).String() }
+
+// MarshalText implements encoding.TextMarshaler, for JSON among others.
+func (id OrgID) MarshalText() ([]byte, error) { return uuid.UUID(id).MarshalText() }
+
+// UnmarshalText implements encoding.TextUnmarshaler. It accepts what uuid.Parse does.
+func (id *OrgID) UnmarshalText(b []byte) error { return (*uuid.UUID)(id).UnmarshalText(b) }
+
+// Value implements driver.Valuer.
+func (id OrgID) Value() (driver.Value, error) { return id.String(), nil }
+
+// Scan implements sql.Scanner.
+func (id *OrgID) Scan(src any) error {
+	return sql.ConvertAssign(driver.ScanContext{}, (*uuid.UUID)(id), src)
+}
 
 // RangeListID is the type of these columns:
 //
@@ -60,7 +108,7 @@ type Optional struct {
 	ACitext      *string
 	AName        *string
 	ANumeric     *string
-	AUUID        *string
+	AUUID        *uuid.UUID
 	ATimestamptz *time.Time
 	ATimestamp   *time.Time
 	ADate        *time.Time
@@ -86,9 +134,17 @@ type OptionalList struct {
 	ACitext  []string
 	AName    []string
 	ANumeric []string
-	AUUID    []string
+	AUUID    []uuid.UUID
 	AMood    []Mood
 	ASmall   []int32
+}
+
+// Paper is a row of papers.
+type Paper struct {
+	ID    PaperID
+	OrgID OrgID
+	UpID  *PaperID
+	Batch *uuid.UUID
 }
 
 // RangeList is a row of range_lists.
@@ -142,7 +198,7 @@ type Required struct {
 	ACitext      string
 	AName        string
 	ANumeric     string
-	AUUID        string
+	AUUID        uuid.UUID
 	ATimestamptz time.Time
 	ATimestamp   time.Time
 	ADate        time.Time
@@ -168,7 +224,7 @@ type RequiredList struct {
 	ACitext  []string
 	AName    []string
 	ANumeric []string
-	AUUID    []string
+	AUUID    []uuid.UUID
 	AMood    []Mood
 	ASmall   []int32
 }

@@ -191,7 +191,7 @@ func sameType(c *Catalog, ids IDs) error {
 
 func canBeID(t Type) bool {
 	switch t.Go {
-	case "int16", "int32", "int64", "string":
+	case "int16", "int32", "int64", "string", "uuid.UUID":
 		return t.Enum == "" && !t.Array
 	}
 	return false

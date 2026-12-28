@@ -61,7 +61,7 @@ func Generate(in Input) (map[string][]byte, error) {
 	for _, n := range []string{"DB", "Tx", "Queries", "Open", "ErrNoRows", "ErrTooManyRows", "TxOption", "TenantQueries", "TenantDB", "TenantTx"} {
 		g.decls[n] = "sqlopt itself"
 	}
-	g.names = map[string]string{"context": "context", "time": "time", "sql": "database/sql", "rt": in.Import + "/internal/rt", "pgrange": in.Import + "/" + RangePackage}
+	g.names = map[string]string{"context": "context", "time": "time", "uuid": "uuid", "sql": "database/sql", "driver": "database/sql/driver", "rt": in.Import + "/internal/rt", "pgrange": in.Import + "/" + RangePackage}
 	for _, o := range in.TxOptions {
 		g.decls[o.Name] = "sqlopt itself"
 	}
@@ -167,6 +167,8 @@ func (g *generator) typeOf(p *page, t schema.Type, id string) string {
 	case name == "time.Time":
 		g.times = g.times || t.Time != ""
 		p.use("time")
+	case name == "uuid.UUID":
+		p.use("uuid")
 	}
 	if t.Array || t.Multi {
 		g.arrays = true
@@ -260,6 +262,12 @@ func (g *generator) models() error {
 			p.f("//   - %s\n", schema.Key(c.Table, c.Name))
 		}
 		p.f("type %s %s\n\n", id, keys[id][0].Type.Go)
+		if keys[id][0].Type.Go == "uuid.UUID" {
+			for _, im := range []string{"database/sql", "database/sql/driver", "uuid"} {
+				p.use(im)
+			}
+			p.f(uuidSource, id)
+		}
 		if err := g.declare(id, "the key "+schema.Key(keys[id][0].Table, keys[id][0].Name)); err != nil {
 			return err
 		}
@@ -300,6 +308,27 @@ func (g *generator) models() error {
 	}
 	return g.emit("models.go", p)
 }
+
+// uuidSource is what a type of its own does not have from uuid.UUID. Without it,
+// JSON would show 16 numbers, and database/sql would not know the type.
+const uuidSource = `// String returns the usual form, such as f81d4fae-7dec-11d0-a765-00a0c91e6bf6.
+func (id %[1]s) String() string { return uuid.UUID(id).String() }
+
+// MarshalText implements encoding.TextMarshaler, for JSON among others.
+func (id %[1]s) MarshalText() ([]byte, error) { return uuid.UUID(id).MarshalText() }
+
+// UnmarshalText implements encoding.TextUnmarshaler. It accepts what uuid.Parse does.
+func (id *%[1]s) UnmarshalText(b []byte) error { return (*uuid.UUID)(id).UnmarshalText(b) }
+
+// Value implements driver.Valuer.
+func (id %[1]s) Value() (driver.Value, error) { return id.String(), nil }
+
+// Scan implements sql.Scanner.
+func (id *%[1]s) Scan(src any) error {
+	return sql.ConvertAssign(driver.ScanContext{}, (*uuid.UUID)(id), src)
+}
+
+`
 
 // ---- ranges ----
 

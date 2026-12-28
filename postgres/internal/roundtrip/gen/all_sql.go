@@ -8,6 +8,7 @@ import (
 	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/internal/rt"
 	"github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen/pgrange"
 	"time"
+	"uuid"
 )
 
 var queryAddRequired = &rt.Query{
@@ -72,7 +73,7 @@ type AddRequiredQuery struct {
 }
 
 // AddRequired starts the query at all.sql:1.
-func (q *Queries) AddRequired(id int32, aInt2 int16, aInt4 int32, aInt8 int64, aFloat4 float32, aFloat8 float64, aBool bool, aText string, aVarchar string, aChar string, aCitext string, aName string, aNumeric string, auuid string, aTimestamptz time.Time, aTimestamp time.Time, aDate time.Time, aBytea []byte, ajson []byte, aJsonb []byte, aMood Mood, aSmall int32) *AddRequiredQuery {
+func (q *Queries) AddRequired(id int32, aInt2 int16, aInt4 int32, aInt8 int64, aFloat4 float32, aFloat8 float64, aBool bool, aText string, aVarchar string, aChar string, aCitext string, aName string, aNumeric string, auuid uuid.UUID, aTimestamptz time.Time, aTimestamp time.Time, aDate time.Time, aBytea []byte, ajson []byte, aJsonb []byte, aMood Mood, aSmall int32) *AddRequiredQuery {
 	s := rt.New(q.db, queryAddRequired)
 	s.Set(0, id)
 	s.Set(1, aInt2)
@@ -166,7 +167,7 @@ type FindRequiredQuery struct {
 }
 
 // FindRequired starts the query at all.sql:6.
-func (q *Queries) FindRequired(id int32, aInt2 int16, aInt4 int32, aInt8 int64, aFloat4 float32, aFloat8 float64, aBool bool, aText string, aVarchar string, aChar string, aCitext string, aName string, aNumeric string, auuid string, aTimestamptz time.Time, aTimestamp time.Time, aDate time.Time, aBytea []byte, aJsonb []byte, aMood Mood, aSmall int32) *FindRequiredQuery {
+func (q *Queries) FindRequired(id int32, aInt2 int16, aInt4 int32, aInt8 int64, aFloat4 float32, aFloat8 float64, aBool bool, aText string, aVarchar string, aChar string, aCitext string, aName string, aNumeric string, auuid uuid.UUID, aTimestamptz time.Time, aTimestamp time.Time, aDate time.Time, aBytea []byte, aJsonb []byte, aMood Mood, aSmall int32) *FindRequiredQuery {
 	s := rt.New(q.db, queryFindRequired)
 	s.Set(0, id)
 	s.Set(1, aInt2)
@@ -262,7 +263,7 @@ type AddOptionalQuery struct {
 }
 
 // AddOptional starts the query at all.sql:30.
-func (q *Queries) AddOptional(id int32, aInt2 *int16, aInt4 *int32, aInt8 *int64, aFloat4 *float32, aFloat8 *float64, aBool *bool, aText *string, aVarchar *string, aChar *string, aCitext *string, aName *string, aNumeric *string, auuid *string, aTimestamptz *time.Time, aTimestamp *time.Time, aDate *time.Time, aBytea []byte, ajson []byte, aJsonb []byte, aMood *Mood, aSmall *int32) *AddOptionalQuery {
+func (q *Queries) AddOptional(id int32, aInt2 *int16, aInt4 *int32, aInt8 *int64, aFloat4 *float32, aFloat8 *float64, aBool *bool, aText *string, aVarchar *string, aChar *string, aCitext *string, aName *string, aNumeric *string, auuid *uuid.UUID, aTimestamptz *time.Time, aTimestamp *time.Time, aDate *time.Time, aBytea []byte, ajson []byte, aJsonb []byte, aMood *Mood, aSmall *int32) *AddOptionalQuery {
 	s := rt.New(q.db, queryAddOptional)
 	s.Set(0, id)
 	s.Set(1, aInt2)
@@ -347,7 +348,7 @@ type AddRequiredListQuery struct {
 }
 
 // AddRequiredList starts the query at all.sql:35.
-func (q *Queries) AddRequiredList(id int32, aInt2 []int16, aInt4 []int32, aInt8 []int64, aFloat4 []float32, aFloat8 []float64, aBool []bool, aText []string, aVarchar []string, aChar []string, aCitext []string, aName []string, aNumeric []string, auuid []string, aMood []Mood, aSmall []int32) *AddRequiredListQuery {
+func (q *Queries) AddRequiredList(id int32, aInt2 []int16, aInt4 []int32, aInt8 []int64, aFloat4 []float32, aFloat8 []float64, aBool []bool, aText []string, aVarchar []string, aChar []string, aCitext []string, aName []string, aNumeric []string, auuid []uuid.UUID, aMood []Mood, aSmall []int32) *AddRequiredListQuery {
 	s := rt.New(q.db, queryAddRequiredList)
 	s.Set(0, id)
 	s.Set(1, rt.Array(aInt2))
@@ -425,7 +426,7 @@ type FindRequiredListQuery struct {
 }
 
 // FindRequiredList starts the query at all.sql:40.
-func (q *Queries) FindRequiredList(id int32, aInt2 []int16, aInt4 []int32, aInt8 []int64, aFloat4 []float32, aFloat8 []float64, aBool []bool, aText []string, aVarchar []string, aChar []string, aCitext []string, aName []string, aNumeric []string, auuid []string, aMood []Mood, aSmall []int32) *FindRequiredListQuery {
+func (q *Queries) FindRequiredList(id int32, aInt2 []int16, aInt4 []int32, aInt8 []int64, aFloat4 []float32, aFloat8 []float64, aBool []bool, aText []string, aVarchar []string, aChar []string, aCitext []string, aName []string, aNumeric []string, auuid []uuid.UUID, aMood []Mood, aSmall []int32) *FindRequiredListQuery {
 	s := rt.New(q.db, queryFindRequiredList)
 	s.Set(0, id)
 	s.Set(1, rt.Array(aInt2))
@@ -504,7 +505,7 @@ type AddOptionalListQuery struct {
 }
 
 // AddOptionalList starts the query at all.sql:59.
-func (q *Queries) AddOptionalList(id int32, aInt2 []int16, aInt4 []int32, aInt8 []int64, aFloat4 []float32, aFloat8 []float64, aBool []bool, aText []string, aVarchar []string, aChar []string, aCitext []string, aName []string, aNumeric []string, auuid []string, aMood []Mood, aSmall []int32) *AddOptionalListQuery {
+func (q *Queries) AddOptionalList(id int32, aInt2 []int16, aInt4 []int32, aInt8 []int64, aFloat4 []float32, aFloat8 []float64, aBool []bool, aText []string, aVarchar []string, aChar []string, aCitext []string, aName []string, aNumeric []string, auuid []uuid.UUID, aMood []Mood, aSmall []int32) *AddOptionalListQuery {
 	s := rt.New(q.db, queryAddOptionalList)
 	s.Set(0, id)
 	s.Set(1, rt.NullArray(aInt2))
@@ -1578,4 +1579,202 @@ func (q *ReceivedQuery) OrderBy(orders ...ReceivedOrder) {
 // All runs the query and returns every row.
 func (q *ReceivedQuery) All(ctx context.Context) ([]ReceivedRow, error) {
 	return rt.All(ctx, q.s, func(r *ReceivedRow) []any { return []any{&r.SQL, &r.Text, rt.ScanArray(&r.List)} })
+}
+
+var queryAddPaper = &rt.Query{
+	Name:        "AddPaper",
+	Placeholder: "$",
+	Params:      []string{"id", "org_id", "up_id", "batch"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO papers (id, org_id, up_id, batch) VALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 3},
+		{Kind: rt.Text, Text: ") RETURNING *"},
+	},
+}
+
+// AddPaperQuery is a AddPaper query that has not run yet.
+type AddPaperQuery struct {
+	s *rt.State
+}
+
+// AddPaper starts the query at all.sql:181.
+func (q *TenantQueries) AddPaper(id PaperID, upID *PaperID, batch *uuid.UUID) *AddPaperQuery {
+	s := rt.New(q.db, queryAddPaper)
+	rt.SetTenant(s, 1, q.tenant)
+	s.Set(0, id)
+	s.Set(2, upID)
+	s.Set(3, batch)
+	h := &AddPaperQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddPaperQuery) One(ctx context.Context) (Paper, error) {
+	return rt.One(ctx, q.s, func(r *Paper) []any { return []any{&r.ID, &r.OrgID, &r.UpID, &r.Batch} })
+}
+
+var queryFindPapers = &rt.Query{
+	Name:        "FindPapers",
+	Placeholder: "$",
+	Params:      []string{"org_id", "ids", "up_id", "batches"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "In"},
+		{Name: "Below"},
+		{Name: "InBatches"},
+	},
+	Filters: [][]int{{1, 2, 3}},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT * FROM papers\n"},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "org_id = "},
+				{Kind: rt.Param, Param: 0},
+			}},
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "id = ANY("},
+				{Kind: rt.Param, Param: 1},
+				{Kind: rt.Text, Text: ")"},
+			}},
+			{Kind: rt.Item, Frag: 2, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "up_id = "},
+				{Kind: rt.Param, Param: 2},
+			}},
+			{Kind: rt.Item, Frag: 3, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "batch = ANY("},
+				{Kind: rt.Param, Param: 3},
+				{Kind: rt.Text, Text: ")"},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\nORDER BY id"},
+	},
+}
+
+// FindPapersQuery is a FindPapers query that has not run yet.
+type FindPapersQuery struct {
+	s *rt.State
+}
+
+// FindPapers starts the query at all.sql:184.
+func (q *TenantQueries) FindPapers() *FindPapersQuery {
+	s := rt.New(q.db, queryFindPapers)
+	rt.SetTenant(s, 0, q.tenant)
+	h := &FindPapersQuery{s: s}
+	return h
+}
+
+// In selects the fragment at all.sql:187.
+func (q *FindPapersQuery) In(ids []PaperID) {
+	s := q.s
+	s.Select(1)
+	s.Set(1, rt.Array(ids))
+}
+
+// Below selects the fragment at all.sql:189.
+func (q *FindPapersQuery) Below(upID PaperID) {
+	s := q.s
+	s.Select(2)
+	s.Set(2, upID)
+}
+
+// InBatches selects the fragment at all.sql:191.
+func (q *FindPapersQuery) InBatches(batches []uuid.UUID) {
+	s := q.s
+	s.Select(3)
+	s.Set(3, rt.Array(batches))
+}
+
+// Everything lets the query run without any of its filters. Those that are
+// chosen still apply, and so does what is always there.
+func (q *FindPapersQuery) Everything() { q.s.Everything() }
+
+// All runs the query and returns every row.
+func (q *FindPapersQuery) All(ctx context.Context) ([]Paper, error) {
+	return rt.All(ctx, q.s, func(r *Paper) []any { return []any{&r.ID, &r.OrgID, &r.UpID, &r.Batch} })
+}
+
+var queryPaperIDs = &rt.Query{
+	Name:        "PaperIDs",
+	Placeholder: "$",
+	Params:      []string{"org_id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT array_agg(id ORDER BY id) AS ids, count(*) AS n FROM papers WHERE org_id = "},
+		{Kind: rt.Param, Param: 0},
+	},
+}
+
+// PaperIDsRow is a result row of PaperIDs.
+type PaperIDsRow struct {
+	Ids []uuid.UUID
+	N   int64
+}
+
+// PaperIDsQuery is a PaperIDs query that has not run yet.
+type PaperIDsQuery struct {
+	s *rt.State
+}
+
+// PaperIDs starts the query at all.sql:195.
+func (q *TenantQueries) PaperIDs() *PaperIDsQuery {
+	s := rt.New(q.db, queryPaperIDs)
+	rt.SetTenant(s, 0, q.tenant)
+	h := &PaperIDsQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *PaperIDsQuery) One(ctx context.Context) (PaperIDsRow, error) {
+	return rt.One(ctx, q.s, func(r *PaperIDsRow) []any { return []any{rt.ScanArray(&r.Ids), &r.N} })
+}
+
+var queryPaperByText = &rt.Query{
+	Name:        "PaperByText",
+	Placeholder: "$",
+	Params:      []string{"org_id", "shown"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT id, id:: text AS shown FROM papers WHERE org_id = "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: " AND id:: text = "},
+		{Kind: rt.Param, Param: 1},
+	},
+}
+
+// PaperByTextRow is a result row of PaperByText.
+type PaperByTextRow struct {
+	ID    PaperID
+	Shown *string
+}
+
+// PaperByTextQuery is a PaperByText query that has not run yet.
+type PaperByTextQuery struct {
+	s *rt.State
+}
+
+// PaperByText starts the query at all.sql:198.
+func (q *TenantQueries) PaperByText(shown string) *PaperByTextQuery {
+	s := rt.New(q.db, queryPaperByText)
+	rt.SetTenant(s, 0, q.tenant)
+	s.Set(1, shown)
+	h := &PaperByTextQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *PaperByTextQuery) One(ctx context.Context) (PaperByTextRow, error) {
+	return rt.One(ctx, q.s, func(r *PaperByTextRow) []any { return []any{&r.ID, &r.Shown} })
 }

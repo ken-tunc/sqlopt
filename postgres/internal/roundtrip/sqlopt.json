@@ -4,7 +4,10 @@
   "out": "gen",
   "package": "gen",
   "import": "github.com/ken-tunc/sqlopt/postgres/internal/roundtrip/gen",
-  "shared": ["*"],
+  "shared": ["documents", "optional", "optional_lists", "range_lists", "ranges", "required", "required_lists"],
+  "require": {"papers": "org_id"},
+  "tenant_from": ["."],
+  "types": {"papers.org_id": "OrgID"},
   "json": {
     "documents.a_json": "github.com/ken-tunc/sqlopt/internal/testdoc.Doc",
     "documents.a_jsonb": "github.com/ken-tunc/sqlopt/internal/testdoc.Doc",
