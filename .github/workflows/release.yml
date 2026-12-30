@@ -111,8 +111,11 @@ jobs:
             go tool "sqlopt-$db" version | grep -F "sqlopt-$db $VERSION "
           done
       - name: Write the release notes
+        # The tags are outside main, so GitHub does not find the previous one by itself.
         run: |
-          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes --notes "\
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq 'map(select(.draft | not))[0].tag_name')
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --generate-notes --notes-start-tag "$previous" --notes "\
           sqlopt is in beta. To update, run this in your project, and then \`gen\`:
 
           \`\`\`sh
