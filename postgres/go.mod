@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/jackc/pgx/v5 v5.14.0
-	github.com/ken-tunc/sqlopt v0.0.0
+	github.com/ken-tunc/sqlopt v0.3.0
 )
 
 require (
@@ -14,6 +14,3 @@ require (
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )
-
-// For development. .github/release.sh removes this from released versions.
-replace github.com/ken-tunc/sqlopt => ../
