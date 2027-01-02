@@ -59,3 +59,32 @@ CREATE TABLE times (
 
 CREATE VIEW recent AS SELECT id, a_time AS at, other_day FROM times;
 
+
+-- Full-text search. The triggers keep the index up to date.
+CREATE TABLE entries (
+  id INTEGER PRIMARY KEY,
+  body TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  day TEXT CHECK (day IS strftime('%Y-%m-%d', day)),
+  done BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE VIRTUAL TABLE entries_fts USING fts5(
+  body, size UNINDEXED, day UNINDEXED, done UNINDEXED,
+  content='entries', content_rowid='id', tokenize='trigram'
+);
+
+CREATE TRIGGER entries_insert AFTER INSERT ON entries BEGIN
+  INSERT INTO entries_fts (rowid, body) VALUES (new.id, new.body);
+END;
+
+CREATE TRIGGER entries_delete AFTER DELETE ON entries BEGIN
+  INSERT INTO entries_fts (entries_fts, rowid, body) VALUES ('delete', old.id, old.body);
+END;
+
+CREATE TRIGGER entries_update AFTER UPDATE ON entries BEGIN
+  INSERT INTO entries_fts (entries_fts, rowid, body) VALUES ('delete', old.id, old.body);
+  INSERT INTO entries_fts (rowid, body) VALUES (new.id, new.body);
+END;
+
+CREATE VIRTUAL TABLE notes USING fts5(title, body);

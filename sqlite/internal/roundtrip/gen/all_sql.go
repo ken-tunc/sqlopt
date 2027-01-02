@@ -924,3 +924,342 @@ func (q *Queries) AddDefault(id TimeID, aTime time.Time, aDay time.Time) *AddDef
 func (q *AddDefaultQuery) One(ctx context.Context) (AddDefaultRow, error) {
 	return rt.One(ctx, q.s, func(r *AddDefaultRow) []any { return []any{rt.ScanNullTime(&r.OtherTime, "2006-01-02 15:04:05.000")} })
 }
+
+var queryAddEntry = &rt.Query{
+	Name:        "AddEntry",
+	Placeholder: "?",
+	Params:      []string{"body", "size", "day"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO entries (body, size, day) VALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ") RETURNING id"},
+	},
+}
+
+// AddEntryRow is a result row of AddEntry.
+type AddEntryRow struct {
+	ID EntryID
+}
+
+// AddEntryQuery is a AddEntry query that has not run yet.
+type AddEntryQuery struct {
+	s *rt.State
+}
+
+// AddEntry starts the query at all.sql:100.
+func (q *Queries) AddEntry(body string, size int64, day *time.Time) *AddEntryQuery {
+	s := rt.New(q.db, queryAddEntry)
+	s.Set(0, body)
+	s.Set(1, size)
+	rt.SetNullTime(s, 2, day, "2006-01-02")
+	h := &AddEntryQuery{s: s}
+	return h
+}
+
+// One runs the query. It fails unless there is exactly one row.
+func (q *AddEntryQuery) One(ctx context.Context) (AddEntryRow, error) {
+	return rt.One(ctx, q.s, func(r *AddEntryRow) []any { return []any{&r.ID} })
+}
+
+var querySetBody = &rt.Query{
+	Name:        "SetBody",
+	Placeholder: "?",
+	Params:      []string{"body", "id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nUPDATE entries SET body = "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: " WHERE id = "},
+		{Kind: rt.Param, Param: 1},
+	},
+}
+
+// SetBodyQuery is a SetBody query that has not run yet.
+type SetBodyQuery struct {
+	s *rt.State
+}
+
+// SetBody starts the query at all.sql:103.
+func (q *Queries) SetBody(body string, id EntryID) *SetBodyQuery {
+	s := rt.New(q.db, querySetBody)
+	s.Set(0, body)
+	s.Set(1, id)
+	h := &SetBodyQuery{s: s}
+	return h
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *SetBodyQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
+
+var queryDropEntry = &rt.Query{
+	Name:        "DropEntry",
+	Placeholder: "?",
+	Params:      []string{"id"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nDELETE FROM entries WHERE id = "},
+		{Kind: rt.Param, Param: 0},
+	},
+}
+
+// DropEntryQuery is a DropEntry query that has not run yet.
+type DropEntryQuery struct {
+	s *rt.State
+}
+
+// DropEntry starts the query at all.sql:106.
+func (q *Queries) DropEntry(id EntryID) *DropEntryQuery {
+	s := rt.New(q.db, queryDropEntry)
+	s.Set(0, id)
+	h := &DropEntryQuery{s: s}
+	return h
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *DropEntryQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
+
+var querySearchEntries = &rt.Query{
+	Name:        "SearchEntries",
+	Placeholder: "?",
+	Params:      []string{"q", "min_size"},
+	Frags: []rt.Frag{
+		{},
+		{Name: "MinSize"},
+		{Name: "Best", Sort: true},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT e.id, e.body, CAST(snippet(entries_fts, 0, '[', ']', '...', 64) AS TEXT) AS hit\nFROM entries e\nJOIN entries_fts f ON f.rowid = e.id\n"},
+		{Kind: rt.List, Prefix: "WHERE ", Sep: " AND ", Empty: "WHERE TRUE", Nodes: []rt.Node{
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "entries_fts MATCH '\"' || replace(CAST("},
+				{Kind: rt.Param, Param: 0},
+				{Kind: rt.Text, Text: " AS TEXT), '\"', '\"\"') || '\"'"},
+			}},
+			{Kind: rt.Item, Frag: 1, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "e.size >= "},
+				{Kind: rt.Param, Param: 1},
+			}},
+		}},
+		{Kind: rt.Text, Text: "\n"},
+		{Kind: rt.List, Prefix: "ORDER BY ", Sep: ", ", Nodes: []rt.Node{
+			{Kind: rt.Sort, Frag: 2, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "f.rank"},
+			}},
+			{Kind: rt.Item, Nodes: []rt.Node{
+				{Kind: rt.Text, Text: "e.id"},
+			}},
+		}},
+	},
+}
+
+// SearchEntriesRow is a result row of SearchEntries.
+type SearchEntriesRow struct {
+	ID   EntryID
+	Body string
+	Hit  *string
+}
+
+// SearchEntriesOrder is a sort key with its direction.
+type SearchEntriesOrder struct{ o rt.Order }
+
+// SearchEntriesSortKey is a key that SearchEntries can be sorted by.
+type SearchEntriesSortKey struct {
+	s    *rt.State
+	frag int
+}
+
+// Asc sorts in ascending order.
+func (k SearchEntriesSortKey) Asc() SearchEntriesOrder {
+	return SearchEntriesOrder{rt.NewOrder(k.s, k.frag, false)}
+}
+
+// Desc sorts in descending order.
+func (k SearchEntriesSortKey) Desc() SearchEntriesOrder {
+	return SearchEntriesOrder{rt.NewOrder(k.s, k.frag, true)}
+}
+
+// SearchEntriesQuery is a SearchEntries query that has not run yet.
+type SearchEntriesQuery struct {
+	s *rt.State
+	// Sort has the keys that OrderBy accepts.
+	Sort struct {
+		Best SearchEntriesSortKey
+	}
+}
+
+// SearchEntries starts the query at all.sql:109.
+func (q *Queries) SearchEntries(q_ string) *SearchEntriesQuery {
+	s := rt.New(q.db, querySearchEntries)
+	s.Set(0, q_)
+	h := &SearchEntriesQuery{s: s}
+	h.Sort.Best = SearchEntriesSortKey{s, 2}
+	return h
+}
+
+// MinSize selects the fragment at all.sql:114.
+func (q *SearchEntriesQuery) MinSize(minSize int64) {
+	s := q.s
+	s.Select(1)
+	s.Set(1, minSize)
+}
+
+// OrderBy adds sort keys. The first one is the most significant.
+func (q *SearchEntriesQuery) OrderBy(orders ...SearchEntriesOrder) {
+	for _, o := range orders {
+		q.s.OrderBy(o.o)
+	}
+}
+
+// All runs the query and returns every row.
+func (q *SearchEntriesQuery) All(ctx context.Context) ([]SearchEntriesRow, error) {
+	return rt.All(ctx, q.s, func(r *SearchEntriesRow) []any { return []any{&r.ID, &r.Body, &r.Hit} })
+}
+
+var queryMatchEntries = &rt.Query{
+	Name:        "MatchEntries",
+	Placeholder: "?",
+	Params:      []string{"q"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT f.rowid, f.body, f.size, f.day, f.done, f.rank FROM entries_fts f WHERE entries_fts MATCH "},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: " ORDER BY f.rowid"},
+	},
+}
+
+// MatchEntriesRow is a result row of MatchEntries.
+type MatchEntriesRow struct {
+	Rowid EntryID
+	Body  *string
+	Size  *int64
+	Day   *time.Time
+	Done  *bool
+	Rank  *float64
+}
+
+// MatchEntriesQuery is a MatchEntries query that has not run yet.
+type MatchEntriesQuery struct {
+	s *rt.State
+}
+
+// MatchEntries starts the query at all.sql:121.
+func (q *Queries) MatchEntries(q_ string) *MatchEntriesQuery {
+	s := rt.New(q.db, queryMatchEntries)
+	s.Set(0, q_)
+	h := &MatchEntriesQuery{s: s}
+	return h
+}
+
+// All runs the query and returns every row.
+func (q *MatchEntriesQuery) All(ctx context.Context) ([]MatchEntriesRow, error) {
+	return rt.All(ctx, q.s, func(r *MatchEntriesRow) []any {
+		return []any{&r.Rowid, &r.Body, &r.Size, rt.ScanNullTime(&r.Day, "2006-01-02"), &r.Done, &r.Rank}
+	})
+}
+
+var queryAddNote = &rt.Query{
+	Name:        "AddNote",
+	Placeholder: "?",
+	Params:      []string{"id", "title", "body"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO notes (rowid, title, body) VALUES ("},
+		{Kind: rt.Param, Param: 0},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 1},
+		{Kind: rt.Text, Text: ", "},
+		{Kind: rt.Param, Param: 2},
+		{Kind: rt.Text, Text: ")"},
+	},
+}
+
+// AddNoteQuery is a AddNote query that has not run yet.
+type AddNoteQuery struct {
+	s *rt.State
+}
+
+// AddNote starts the query at all.sql:124.
+func (q *Queries) AddNote(id int64, title *string, body *string) *AddNoteQuery {
+	s := rt.New(q.db, queryAddNote)
+	s.Set(0, id)
+	s.Set(1, title)
+	s.Set(2, body)
+	h := &AddNoteQuery{s: s}
+	return h
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *AddNoteQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }
+
+var queryFindNotes = &rt.Query{
+	Name:        "FindNotes",
+	Placeholder: "?",
+	Params:      []string{"q"},
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nSELECT * FROM notes WHERE notes MATCH "},
+		{Kind: rt.Param, Param: 0},
+	},
+}
+
+// FindNotesQuery is a FindNotes query that has not run yet.
+type FindNotesQuery struct {
+	s *rt.State
+}
+
+// FindNotes starts the query at all.sql:127.
+func (q *Queries) FindNotes(q_ string) *FindNotesQuery {
+	s := rt.New(q.db, queryFindNotes)
+	s.Set(0, q_)
+	h := &FindNotesQuery{s: s}
+	return h
+}
+
+// All runs the query and returns every row.
+func (q *FindNotesQuery) All(ctx context.Context) ([]Note, error) {
+	return rt.All(ctx, q.s, func(r *Note) []any { return []any{&r.Title, &r.Body} })
+}
+
+var queryRebuildEntries = &rt.Query{
+	Name:        "RebuildEntries",
+	Placeholder: "?",
+	Params:      []string(nil),
+	Frags: []rt.Frag{
+		{},
+	},
+	Body: []rt.Node{
+		{Kind: rt.Text, Text: "\nINSERT INTO entries_fts (entries_fts) VALUES ('rebuild')"},
+	},
+}
+
+// RebuildEntriesQuery is a RebuildEntries query that has not run yet.
+type RebuildEntriesQuery struct {
+	s *rt.State
+}
+
+// RebuildEntries starts the query at all.sql:130.
+func (q *Queries) RebuildEntries() *RebuildEntriesQuery {
+	s := rt.New(q.db, queryRebuildEntries)
+	h := &RebuildEntriesQuery{s: s}
+	return h
+}
+
+// Exec runs the statement and returns the number of affected rows.
+func (q *RebuildEntriesQuery) Exec(ctx context.Context) (int64, error) { return rt.Exec(ctx, q.s) }

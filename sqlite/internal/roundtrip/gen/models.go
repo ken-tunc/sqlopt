@@ -12,6 +12,12 @@ import (
 //   - documents.id
 type DocumentID int64
 
+// EntryID is the type of these columns:
+//
+//   - entries.id
+//   - entries_fts.rowid
+type EntryID int64
+
 // OptionalID is the type of these columns:
 //
 //   - optional.id
@@ -35,6 +41,29 @@ type Document struct {
 	OtherJSON  *testdoc.Doc
 	OtherJsonb *testdoc.Doc
 	Plain      *string
+}
+
+// Entry is a row of entries.
+type Entry struct {
+	ID   EntryID
+	Body string
+	Size int64
+	Day  *time.Time
+	Done bool
+}
+
+// EntriesFts is a row of entries_fts.
+type EntriesFts struct {
+	Body *string
+	Size *int64
+	Day  *time.Time
+	Done *bool
+}
+
+// Note is a row of notes.
+type Note struct {
+	Title *string
+	Body  *string
 }
 
 // Optional is a row of optional.

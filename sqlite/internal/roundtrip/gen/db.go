@@ -6,8 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"github.com/ken-tunc/sqlopt/sqlite/internal/roundtrip/gen/internal/rt"
+	"github.com/ncruces/go-sqlite3"
 	_ "github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
+
+// The schema uses FTS5, so every new SQLite connection of the program gets it.
+func init() { sqlite3.AutoExtension(fts5.Register) }
 
 // ErrNoRows and ErrTooManyRows are returned by One.
 var (
@@ -46,7 +51,7 @@ func (db *DB) Close() error { return db.pool.Close() }
 // Check prepares every query. Call it at startup: it fails if the database
 // does not have the schema this code was generated for.
 func (db *DB) Check(ctx context.Context) error {
-	return rt.Check(ctx, db.pool, []*rt.Query{queryAddRequired, queryAddOptional, queryFindRequired, queryCasts, queryCountEmpty, queryAddDocument, queryPutDocument, queryChangeDocument, queryFindDocument, querySetDocumentUnchecked, queryGetDocument, queryAddTime, queryChangeTime, queryFindTimes, queryRecent, queryAddDefault})
+	return rt.Check(ctx, db.pool, []*rt.Query{queryAddRequired, queryAddOptional, queryFindRequired, queryCasts, queryCountEmpty, queryAddDocument, queryPutDocument, queryChangeDocument, queryFindDocument, querySetDocumentUnchecked, queryGetDocument, queryAddTime, queryChangeTime, queryFindTimes, queryRecent, queryAddDefault, queryAddEntry, querySetBody, queryDropEntry, querySearchEntries, queryMatchEntries, queryAddNote, queryFindNotes, queryRebuildEntries})
 }
 
 // Tx runs fn in a transaction. It commits if fn returns nil and rolls back

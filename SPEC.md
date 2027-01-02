@@ -573,6 +573,67 @@ accepts more than other databases.
 - After the schema has changed, SQLite compiles a kept statement again by itself. If
   `SELECT *` has more or fewer columns than before, the query is an error. `db.Check` always
   compiles.
+- `MATCH` must be answered by an FTS5 table. SQLite also prepares a `MATCH` below `OR` or `NOT`,
+  or on another table, but it fails when it runs, so it is an error here.
+
+#### Full-text search
+
+FTS5 tables need no setting:
+
+```sql
+CREATE VIRTUAL TABLE entries_fts USING fts5(body, content='entries', content_rowid='id', tokenize='trigram');
+```
+
+```sql
+-- name: SearchEntries :many
+SELECT e.id, e.body
+FROM entries e
+JOIN entries_fts f ON f.rowid = e.id
+WHERE entries_fts MATCH :q
+ORDER BY f.rank;
+```
+
+- The driver has FTS5 in a package of its own. If the schema has an FTS5 table, importing the
+  generated package registers it for every new SQLite connection of the program, also one that
+  runs migrations. A program that does not import the generated package has to call
+  `sqlite3.AutoExtension(fts5.Register)` itself.
+- With `content='entries'`, a column has the type of the column in `entries` with the same
+  name, such as `OrgID`, and `rowid` that of the key, `EntryID`, if `content_rowid` is its
+  INTEGER PRIMARY KEY.
+- Without `content`, or with `content=''`, the columns are text. Those marked `UNINDEXED` can
+  hold anything and need a CAST.
+- The columns can always be NULL. Select from `entries` to avoid the pointers. `rowid` is never
+  NULL, `rank` is without a `MATCH`.
+- `bm25`, `highlight` and `snippet` need a CAST, as does the value in `FROM entries_fts(:q)`. Write
+  `MATCH :q` instead of the latter.
+- The value of `MATCH` is a query in the language of FTS5: an odd `"` in it is an error when it
+  runs. To look for what a user has typed, as it is:
+
+  ```sql
+  WHERE entries_fts MATCH '"' || replace(CAST(:q AS TEXT), '"', '""') || '"'
+  ```
+
+- An INSERT into an FTS5 table cannot have RETURNING, because SQLite returns -1 as the `rowid`.
+- The tables in which FTS5 keeps its data, such as `entries_fts_data`, cannot be used.
+
+An index can show the rows of every tenant, so it needs an entry like other tables:
+
+- `"through": {"entries_fts": "rowid"}` if it has `content='entries'` and the key as its
+  `content_rowid`. Every use is tied to `entries`, as in the JOIN above.
+- `"require": {"entries_fts": "org_id"}` if `org_id` is one of its columns. With `content`, a query
+  cannot insert into it or change its `rowid` then: that could be the one of another tenant's row.
+- `shared` is rejected where the index is used, if the table under `content` is not shared. The
+  same goes for a view of the index, and for an `fts5vocab` table, which shows its words.
+- Orders such as `INSERT INTO entries_fts (entries_fts) VALUES ('delete-all')` are about the
+  whole index, so they are rejected unless it is shared. Write them in triggers and migrations.
+
+What this does not guarantee:
+
+- That the index is up to date. That is the work of triggers, which
+  [the FTS5 documentation](https://sqlite.org/fts5.html#external_content_tables) shows.
+- That `rank` tells nothing about other tenants. It depends on how often a word is in the whole
+  index.
+- That an index without `content` has the same tenants as the table that triggers copy from.
 
 #### Times
 
@@ -921,6 +982,8 @@ What to know about P11:
 - Random functions run, and the queries that did not run must be those that `lint` reports.
 - Random callbacks run, and what their queries ran on is compared with what `lint`
   reports.
+- Random texts are added, changed and deleted, and a full-text search must find the same rows
+  as looking at every text in Go.
 - Random times are stored in SQLite and compared and sorted by SQL and by Go, with the same
   result. Random comparisons of time columns that `gen` accepts must give the same result
   as after converting both sides with `strftime`.

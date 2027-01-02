@@ -464,6 +464,34 @@ func TestReplaces(t *testing.T) {
 	}
 }
 
+// TestIndex checks what may be written to a full-text index of several tenants.
+func TestIndex(t *testing.T) {
+	docs := catalog.Table("docs")
+	defer func(old schema.Table) { *docs = old }(*docs)
+	insert := func(columns string) string {
+		return "INSERT INTO docs (" + columns + ") VALUES (:a, 1)"
+	}
+	for _, c := range []struct{ command, content, sql, want string }{
+		{"", "", insert("org, docs"), ""},
+		{"docs", "", insert("org, id"), ""},
+		{"docs", "", insert("org, docs"), "an INSERT into docs.docs is an order to the index, which is that of all tenants (docs is listed under require)"},
+		{"docs", "users", insert("org, id"), "a new row or rowid of docs could be about a row of users of another tenant; write only users"},
+		{"docs", "users", "DELETE FROM docs WHERE org = :a", ""},
+		{"docs", "users", "UPDATE docs SET id = 1 WHERE org = :a", ""},
+		{"docs", "users", "UPDATE docs SET rowid = 1 WHERE org = :a", "a new row or rowid of docs could be about a row of users"},
+		{"docs", "users", "UPDATE docs SET _rowid_ = 1 WHERE org = :a", "a new row or rowid of docs could be about a row of users"},
+		{"docs", "users", "UPDATE docs SET oid = 1 WHERE org = :a", "a new row or rowid of docs could be about a row of users"},
+		{"docs", "", "UPDATE docs SET rowid = 1 WHERE org = :a", ""},
+	} {
+		docs.Command, docs.Content = c.command, c.content
+		f := fake{params: []schema.Type{number}, tables: []string{"docs"}}
+		_, err := run(t, &f, "exec", c.sql)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
 // TestConditions checks that the database confirms where conditions end.
 func TestConditions(t *testing.T) {
 	for _, bad := range []error{nil, errors.New("syntax error")} {
@@ -623,6 +651,13 @@ func TestThrough(t *testing.T) {
 	catalog.Tables[0] = replacing
 	_, err := runWith(t, &fake{columns: id, tables: []string{"files"}}, "SELECT f.id FROM files f JOIN docs d ON d.id = f.doc", classes)
 	if err == nil || !strings.Contains(err.Error(), "files has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under through)") {
+		t.Error(err)
+	}
+	// The new row of an index comes from a parent, so it is about the same tenant.
+	index := files
+	index.Command, index.Content = "files", "docs"
+	catalog.Tables[0] = index
+	if _, err := runWith(t, &fake{columns: id, tables: []string{"files"}}, "INSERT INTO files (doc) SELECT d.id FROM docs d RETURNING id", classes); err != nil {
 		t.Error(err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 
 	"github.com/ken-tunc/sqlopt/internal/check"
 	"github.com/ken-tunc/sqlopt/internal/query"
@@ -57,6 +58,8 @@ type session struct {
 	// views has the names of all views. mixed are those whose rows come from
 	// both sides of a UNION or the like, or from VALUES, directly or through another view.
 	views, mixed map[string]bool
+	// shadow are the tables in which a virtual table keeps its data.
+	shadow map[string]bool
 }
 
 // Open creates a scratch database with the schema.
@@ -65,8 +68,8 @@ func (Dialect) Open(ctx context.Context, ddl string) (check.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &session{conn: conn, cat: &schema.Catalog{}, views: map[string]bool{}, mixed: map[string]bool{}}
-	if err := s.load(ddl); err != nil {
+	s := &session{conn: conn, cat: &schema.Catalog{}, views: map[string]bool{}, mixed: map[string]bool{}, shadow: map[string]bool{}}
+	if err := errors.Join(fts5.Register(conn), s.load(ddl)); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
 	return s, nil
@@ -80,16 +83,24 @@ func (s *session) Catalog() *schema.Catalog { return s.cat }
 type access struct {
 	table, column string
 	view          string // view, trigger or CTE that uses it, if the statement does not do so itself
-	read          bool
+	read, insert  bool
 }
 
 // prepare compiles one statement and reports what it uses. Names are in small
 // letters, because SQLite ignores their case.
 func (s *session) prepare(sql string) (st *sqlite3.Stmt, used []access, err error) {
+	// A virtual table reads its own data when it is used for the first time after
+	// a change of the schema. Let it do that here, where nobody takes it for a use
+	// by the statement.
+	if st, _, err := s.conn.Prepare(sql); err != nil {
+		return nil, nil, err
+	} else if err := st.Close(); err != nil {
+		return nil, nil, err
+	}
 	err = s.conn.SetAuthorizer(func(action sqlite3.AuthorizerActionCode, table, column, _, view string) sqlite3.AuthorizerReturnCode {
 		switch action {
 		case sqlite3.AUTH_READ, sqlite3.AUTH_INSERT, sqlite3.AUTH_UPDATE, sqlite3.AUTH_DELETE:
-			used = append(used, access{strings.ToLower(table), strings.ToLower(column), strings.ToLower(view), action == sqlite3.AUTH_READ})
+			used = append(used, access{strings.ToLower(table), strings.ToLower(column), strings.ToLower(view), action == sqlite3.AUTH_READ, action == sqlite3.AUTH_INSERT})
 		}
 		return sqlite3.AUTH_OK
 	})
@@ -102,6 +113,11 @@ func (s *session) prepare(sql string) (st *sqlite3.Stmt, used []access, err erro
 	}
 	if strings.TrimSpace(tail) != "" {
 		return nil, nil, errors.Join(fmt.Errorf("one statement expected, but %q follows", tail), st.Close())
+	}
+	for _, a := range used {
+		if s.shadow[a.table] {
+			return nil, nil, errors.Join(fmt.Errorf("%s holds the data of a virtual table; use that table instead", a.table), st.Close())
+		}
 	}
 	return st, used, nil
 }
@@ -126,6 +142,14 @@ func (s *session) Describe(_ context.Context, sql string) (*check.Desc, error) {
 		return nil, err
 	}
 	defer st.Close()
+	if err := s.searches(sql); err != nil {
+		return nil, err
+	}
+	for _, a := range used {
+		if t := s.cat.Table(a.table); a.insert && a.view == "" && t != nil && t.Command != "" && st.ColumnCount() > 0 {
+			return nil, fmt.Errorf("INSERT INTO %s cannot have RETURNING: SQLite returns -1 as the rowid of an FTS5 table", a.table)
+		}
+	}
 	views := s.viewsIn(used)
 	mixed := slices.ContainsFunc(views, func(v string) bool { return s.mixed[v] })
 	d := &check.Desc{Params: make([]schema.Type, st.BindCount())}
@@ -146,6 +170,21 @@ func (s *session) Describe(_ context.Context, sql string) (*check.Desc, error) {
 		d.Columns = append(d.Columns, c)
 	}
 	return d, nil
+}
+
+var matches = regexp.MustCompile(`(?i)\bmatch\b`)
+
+// searches makes sure that a full-text index answers every MATCH. SQLite prepares
+// others too, but they fail when they run.
+func (s *session) searches(sql string) error {
+	if !matches.MatchString(sql) {
+		return nil
+	}
+	program, err := s.Canonical(context.Background(), sql, nil)
+	if strings.Contains(program, `"match(2)"`) {
+		err = errors.New("no full-text index can answer this MATCH: it needs an FTS5 table, and cannot be below OR or NOT, or in the WHERE of a LEFT JOIN with that table; write id IN (SELECT rowid FROM ... WHERE ... MATCH ...)")
+	}
+	return err
 }
 
 // Canonical returns the program that SQLite runs for the statement.
@@ -270,6 +309,13 @@ func (s *session) load(ddl string) error {
 	if err := s.conn.Exec("PRAGMA query_only = OFF; PRAGMA journal_mode = MEMORY"); err != nil {
 		return err
 	}
+	shadow, err := s.rows(`SELECT lower(name) FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow'`)
+	if err != nil {
+		return err
+	}
+	for _, t := range shadow {
+		s.shadow[t[0]] = true
+	}
 	functions, err := s.rows(`SELECT lower(name) FROM pragma_function_list WHERE type <> 's'`)
 	if err != nil {
 		return err
@@ -319,7 +365,7 @@ func (s *session) load(ddl string) error {
 			}
 		}
 	}
-	return nil
+	return s.fullText(tables)
 }
 
 var (
@@ -406,8 +452,7 @@ func (s *session) readersOf(view string, tables [][]string) error {
 		}
 		st, _, err := s.prepare("SELECT * FROM main." + quote(other[0]))
 		if err != nil {
-			t.Reads = append(t.Reads, name)
-			slices.Sort(t.Reads)
+			t.Reads = append(t.Reads, name) // fullText sorts them
 		} else if err := st.Close(); err != nil {
 			return err
 		}

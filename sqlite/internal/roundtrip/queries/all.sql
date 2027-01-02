@@ -96,3 +96,36 @@ SELECT r.at, r.other_day FROM recent r WHERE r.at >= :since ORDER BY r.at DESC;
 
 -- name: AddDefault :one
 INSERT INTO times (id, a_time, a_day) VALUES (:id, :a_time, :a_day) RETURNING other_time;
+
+-- name: AddEntry :one
+INSERT INTO entries (body, size, day) VALUES (:body, :size, :day) RETURNING id;
+
+-- name: SetBody :exec
+UPDATE entries SET body = :body WHERE id = :id;
+
+-- name: DropEntry :exec
+DELETE FROM entries WHERE id = :id;
+
+-- name: SearchEntries :many
+SELECT e.id, e.body, CAST(snippet(entries_fts, 0, '[', ']', '...', 64) AS TEXT) AS hit
+FROM entries e
+JOIN entries_fts f ON f.rowid = e.id
+WHERE entries_fts MATCH '"' || replace(CAST(:q AS TEXT), '"', '""') || '"'
+  -- @opt MinSize
+  AND e.size >= :min_size
+ORDER BY
+  -- @sort Best
+  f.rank,
+  e.id;
+
+-- name: MatchEntries :many
+SELECT f.rowid, f.body, f.size, f.day, f.done, f.rank FROM entries_fts f WHERE entries_fts MATCH :q ORDER BY f.rowid;
+
+-- name: AddNote :exec
+INSERT INTO notes (rowid, title, body) VALUES (:id, :title, :body);
+
+-- name: FindNotes :many
+SELECT * FROM notes WHERE notes MATCH :q;
+
+-- name: RebuildEntries :exec
+INSERT INTO entries_fts (entries_fts) VALUES ('rebuild');
