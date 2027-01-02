@@ -81,6 +81,25 @@ func (q *Query) Tables() map[string]bool {
 	return out
 }
 
+// Inserts reports whether the query has an INSERT into a table, and which columns
+// these name.
+func (q *Query) Inserts(table string) (columns []string, ok bool) {
+	for _, a := range q.c.arms {
+		if a.kind == "insert" && strings.EqualFold(a.target, table) {
+			columns, ok = append(columns, a.columns...), true
+		}
+	}
+	return columns, ok
+}
+
+// Changes reports whether the query has an UPDATE of a table that sets one of the
+// columns.
+func (q *Query) Changes(table string, columns ...string) bool {
+	return slices.ContainsFunc(q.c.arms, func(a *arm) bool {
+		return strings.EqualFold(a.table(), table) && q.c.changed(a, columns...) != 0
+	})
+}
+
 // MayBeNull reports whether the query can turn a column of table that is never
 // NULL in the table itself into NULL.
 func (q *Query) MayBeNull(table string, has func(table, column string) bool) bool {
@@ -731,6 +750,10 @@ func (c *compiler) column(lo, hi int, has func(table, column string) bool) (tabl
 			case has(r.table, name):
 				return r.table, name
 			}
+		}
+		// SQLite finds the row number of a table here before a column further out.
+		if c.bare && alias == "" && len(a.refs) > 0 && (name == "rowid" || name == "_rowid_" || name == "oid") {
+			unknown = true
 		}
 		if unknown {
 			return "", ""

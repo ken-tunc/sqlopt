@@ -247,7 +247,7 @@ func (g *generator) models() error {
 	keys := map[string][]schema.Column{}
 	var ids []string // in the order of the schema
 	for _, t := range g.Catalog.Tables {
-		for _, c := range t.Columns {
+		for _, c := range t.All() {
 			if id := g.id(c); id != "" {
 				if keys[id] == nil {
 					ids = append(ids, id)
@@ -397,6 +397,12 @@ func (g *generator) handle(defs []string) error {
 		p.use("errors")
 		also = ", or if its role is\n// not subject to the row-level security that keeps the rows of tenants apart"
 		check = fmt.Sprintf("errors.Join(%s, rt.CheckRowSecurity(ctx, db.pool, %#v))", check, g.Guarded)
+	}
+	for _, im := range g.Catalog.Setup.Imports {
+		p.use(im)
+	}
+	if code := g.Catalog.Setup.Code; code != "" {
+		p.f("%s\n", code)
 	}
 	p.f(handleSource, open, g.Driver, also, check)
 	if g.Tenant != "" {

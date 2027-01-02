@@ -36,7 +36,7 @@ func Singular(s string) string {
 		return s[:len(s)-3] + "y"
 	case cut("sses"), cut("xes"), cut("ches"), cut("shes"):
 		return s[:len(s)-2]
-	case cut("s") && !cut("ss") && !cut("us") && !cut("is"):
+	case cut("s") && !cut("_fts") && !cut("ss") && !cut("us") && !cut("is"):
 		return s[:len(s)-1]
 	}
 	return s

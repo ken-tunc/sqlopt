@@ -17,15 +17,20 @@ import (
 
 var token = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?(?:\*/|$)|'(?:[^']|'')*'|"(?:[^"]|"")*"|\x60(?:[^\x60]|\x60\x60)*\x60|\[[^\]]*\]|[\pL\pN_$]+|==|\S`)
 
-// timeFormats finds these constraints in a CREATE TABLE. It returns the formats
-// by column.
-func timeFormats(ddl string) (map[string]string, error) {
-	var toks []string
+// tokens splits SQL. It leaves out the comments.
+func tokens(ddl string) (toks []string) {
 	for _, t := range token.FindAllString(ddl, len(ddl)) {
 		if !strings.HasPrefix(t, "--") && !strings.HasPrefix(t, "/*") {
 			toks = append(toks, t)
 		}
 	}
+	return toks
+}
+
+// timeFormats finds these constraints in a CREATE TABLE. It returns the formats
+// by column.
+func timeFormats(ddl string) (map[string]string, error) {
+	toks := tokens(ddl)
 	out := map[string]string{}
 	for i := range len(toks) - 11 { // at least one more parenthesis follows
 		t := toks[i : i+11] // CHECK ( a IS strftime ( '...' , a ) )
@@ -48,7 +53,7 @@ func timeFormats(ddl string) (map[string]string, error) {
 // unquote returns the name that a token stands for, in small letters.
 func unquote(t string) string {
 	switch q := t[:1]; q {
-	case `"`, "`":
+	case `"`, "`", "'": // SQLite reads a name in 'k' too
 		t = strings.ReplaceAll(t[1:len(t)-1], q+q, q)
 	case "[":
 		t = t[1 : len(t)-1]

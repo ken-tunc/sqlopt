@@ -121,7 +121,8 @@ removes afterwards. sqlopt and the code it writes need Go 1.27 or later.
 
 For SQLite, use `github.com/ken-tunc/sqlopt/sqlite/cmd/sqlopt-sqlite`. It needs no server and
 no `SQLOPT_DSN`. SQLite does not tell the types of expressions, so some need a CAST;
-[SPEC.md](SPEC.md#sqlite) has the details.
+[SPEC.md](SPEC.md#sqlite) has the details. [Full-text search](SPEC.md#full-text-search) with
+FTS5 works without further settings.
 
 The generated code opens PostgreSQL with pgx. `driver` replaces it with a driver that wraps
 pgx, such as the [AWS Advanced Go Wrapper](https://github.com/aws/aws-advanced-go-wrapper)

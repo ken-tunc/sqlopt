@@ -310,6 +310,13 @@ func (c *checker) tables(ctx context.Context, written string, d *Desc) error {
 			if t.Replaces {
 				return c.fail(c.q.Line, "%s has ON CONFLICT REPLACE in the schema, which can delete rows of others (it is listed under %s); remove it there", name, setting)
 			}
+			columns, inserts := c.q.Inserts(name)
+			if slices.Contains(columns, t.Command) {
+				return c.fail(c.q.Line, "an INSERT into %s.%[1]s is an order to the index, which is that of all tenants (%[1]s is listed under %s); give it in a migration or a trigger", name, setting)
+			}
+			if (inserts || c.q.Changes(name, "rowid", "_rowid_", "oid")) && t.Content != "" && setting == "require" {
+				return c.fail(c.q.Line, "a new row or rowid of %s could be about a row of %s of another tenant; write only %[2]s, and let triggers keep the index up to date", name, t.Content)
+			}
 			continue
 		}
 		if c.Classes.Guarded[name] {

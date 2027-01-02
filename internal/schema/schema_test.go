@@ -19,6 +19,7 @@ func TestNames(t *testing.T) {
 	for in, want := range map[string]string{
 		"documents": "document", "companies": "company", "classes": "class", "boxes": "box", "branches": "branch",
 		"dishes": "dish", "address": "address", "status": "status", "analysis": "analysis", "sheep": "sheep", "houses": "house",
+		"entries_fts": "entries_fts", "gifts": "gift",
 	} {
 		if got := Singular(in); got != want {
 			t.Errorf("Singular(%q) = %s, want %s", in, got, want)
@@ -105,6 +106,46 @@ func TestFindIDs(t *testing.T) {
 		if got != c.want && (err == nil || !strings.Contains(got, c.want)) {
 			t.Errorf("%s\ngot  %s\nwant %s", c.name, got, c.want)
 		}
+	}
+}
+
+// TestHidden checks that hidden columns are found, and get types of their own.
+func TestHidden(t *testing.T) {
+	docs, index := table("docs", "id int64"), table("search", "body string", "rowid>docs.id")
+	index.PrimaryKey = nil
+	index.Hidden = []Column{{Table: "search", Name: "rank", Type: Type{Go: "float64"}}, {Table: "search", Name: "rowid", Type: Type{Go: "int64"}}}
+	c := &Catalog{Tables: []Table{docs, index}}
+	if c.Column("search", "rowid") != &c.Tables[1].Hidden[1] || c.Column("search", "body") != &c.Tables[1].Columns[0] || c.Column("search", "x") != nil {
+		t.Error("wrong column")
+	}
+	if got := c.Tables[1].All(); len(got) != 3 || got[0].Name != "body" || got[2].Name != "rowid" {
+		t.Errorf("all columns are %v", got)
+	}
+	ids, err := FindIDs(c, nil)
+	if got := fmt.Sprint(map[string]string(ids)); err != nil || got != "map[docs.id:DocID search.rowid:DocID]" {
+		t.Errorf("%s %v", got, err)
+	}
+	index.Hidden[1].Type.Go = "int32"
+	if _, err := FindIDs(c, nil); err == nil || !strings.Contains(err.Error(), "DocID would be int64 for docs.id and int32 for search.rowid") {
+		t.Error(err)
+	}
+}
+
+// TestContent checks that the columns of a full-text index have the types of those
+// that they are about.
+func TestContent(t *testing.T) {
+	orgs, docs := table("orgs", "id int64"), table("docs", "id int64, org int64, rank int64, up int64", "org>orgs.id", "rank>orgs.id")
+	index := table("a_search", "org int64, up int64")
+	index.PrimaryKey, index.Content = nil, "docs"
+	index.Hidden = []Column{{Table: "a_search", Name: "rank", Type: Type{Go: "float64"}}}
+	c := &Catalog{Tables: []Table{index, docs, orgs}}
+	ids, err := FindIDs(c, nil)
+	if got, want := fmt.Sprint(map[string]string(ids)), "map[a_search.org:OrgID docs.id:DocID docs.org:OrgID docs.rank:OrgID orgs.id:OrgID]"; err != nil || got != want {
+		t.Errorf("%s %v", got, err)
+	}
+	c.Tables[1].ForeignKeys = append(c.Tables[1].ForeignKeys, ForeignKey{Columns: []string{"org"}, Table: "docs", Refs: []string{"id"}})
+	if _, err := FindIDs(c, nil); err == nil || !strings.Contains(err.Error(), "docs.org refers to orgs and to docs") {
+		t.Error(err)
 	}
 }
 

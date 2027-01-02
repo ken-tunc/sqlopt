@@ -223,6 +223,30 @@ func TestReuse(t *testing.T) {
 	}
 }
 
+// TestSetup checks that code which the schema needs is added with its imports, and
+// that hidden columns are only in the lists of types.
+func TestSetup(t *testing.T) {
+	in := input()
+	plain, err1 := Generate(in)
+	in.Catalog.Setup = schema.Setup{Code: "func init() { expvar.NewInt(html.EscapeString(\"x\")) }", Imports: []string{"expvar", "html"}}
+	in.Catalog.Tables[1].Hidden = []schema.Column{{Table: "notes", Name: "rowid", Type: number}}
+	in.IDs = maps.Clone(ids)
+	in.IDs["notes.rowid"] = "NoteID"
+	files, err2 := Generate(in)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	got := string(files["db.go"])
+	for _, want := range []string{"\"expvar\"\n", "\"html\"\n", "\n" + in.Catalog.Setup.Code + "\n"} {
+		if !strings.Contains(got, want) || strings.Contains(string(plain["db.go"]), want) {
+			t.Errorf("%q is not there exactly when it is needed:\n%s", want, got)
+		}
+	}
+	if models := string(files["models.go"]); !strings.Contains(models, "//   - notes.rowid\ntype NoteID int64") || strings.Contains(models, "Rowid") {
+		t.Errorf("the hidden column is not only a type:\n%s", models)
+	}
+}
+
 // TestGuarded checks what changes if tables rely on row-level security.
 func TestGuarded(t *testing.T) {
 	in := input()

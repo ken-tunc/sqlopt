@@ -166,6 +166,68 @@ func TestTables(t *testing.T) {
 	}
 }
 
+func TestInserts(t *testing.T) {
+	for sql, want := range map[string]string{
+		"INSERT INTO a (x, y) VALUES (1, 2)":         "[x y] true",
+		"INSERT INTO a VALUES (1, 2)":                "[] true",
+		"INSERT INTO b (x) SELECT y FROM a":          "[] false",
+		"UPDATE a SET x = 1 WHERE y = :y":            "[] false",
+		"UPDATE OR REPLACE a SET x = 1 WHERE y = :y": "[] false",
+		"WITH w AS (INSERT INTO a (x) VALUES (1) RETURNING x) INSERT INTO b (z) SELECT x FROM w": "[x] true",
+		"WITH w AS (INSERT INTO a (x) VALUES (1) RETURNING x) INSERT INTO a (z) SELECT x FROM w": "[z x] true",
+	} {
+		columns, ok := must(t, sql).Inserts("a")
+		if got := fmt.Sprint(columns, ok); got != want {
+			t.Errorf("%s: %s, want %s", sql, got, want)
+		}
+	}
+}
+
+// TestRowNumbers checks that SQLite finds the row number of the innermost table,
+// and other databases a column of that name further out.
+func TestRowNumbers(t *testing.T) {
+	has := func(table, column string) bool { return table == "a" && column != "y" }
+	const inner = "SELECT 1 FROM a WHERE EXISTS (SELECT 1 FROM b WHERE "
+	for _, c := range []struct{ sql, pg, lite string }{
+		{inner + "rowid = :v)", "a.rowid", "."},
+		{inner + "_rowid_ = :v)", "a._rowid_", "."},
+		{inner + "oid = :v)", "a.oid", "."},
+		{inner + "x = :v)", "a.x", "a.x"},
+		{inner + "a.rowid = :v)", "a.rowid", "a.rowid"},
+		{"SELECT 1 FROM a WHERE rowid = :v", "a.rowid", "a.rowid"},
+		{"SELECT 1 FROM a WHERE EXISTS (SELECT 1 WHERE rowid = :v)", "a.rowid", "a.rowid"},
+	} {
+		for _, bare := range []bool{false, true} {
+			want := c.pg
+			if bare {
+				want = c.lite
+			}
+			qs, err := Parse("q.sql", "-- name: Q :many\n"+c.sql, Options{Lex: LexOptions{BareColumns: bare}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u := qs[0].Uses(has)[0][0]; u.Table+"."+u.Column != want {
+				t.Errorf("%s (%v): %s.%s, want %s", c.sql, bare, u.Table, u.Column, want)
+			}
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"UPDATE a SET x = 1 WHERE y = :y":           true,
+		"UPDATE a SET (z, x) = (1, 2) WHERE y = :y": true,
+		"UPDATE a SET z = x WHERE x = :y":           false,
+		"UPDATE b SET x = 1 WHERE y = :y":           false,
+		"INSERT INTO a (x) VALUES (1)":              false,
+		"SELECT x FROM a":                           false,
+	} {
+		if got := must(t, sql).Changes("a", "w", "x"); got != want {
+			t.Errorf("%s: %v", sql, got)
+		}
+	}
+}
+
 func TestNulls(t *testing.T) {
 	for _, c := range []struct{ sql, want string }{ // which of a, b can become NULL
 		{"SELECT 1 FROM a", ""},

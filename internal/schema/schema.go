@@ -34,12 +34,15 @@ type Column struct {
 type Table struct {
 	Name        string
 	Columns     []Column
+	Hidden      []Column // more columns, which SELECT * leaves out
 	PrimaryKey  []string
 	ForeignKeys []ForeignKey
 	Replaces    bool     // writing a row can delete others that conflict with it
 	Reads       []string // tables whose rows it shows: those behind a view, partitions and their parents
 	Named       []string // those of Reads that a view, or a view behind it, names itself
 	Numbered    string   // column in which the database stores a new number instead of NULL
+	Content     string   // table that a full-text index is about, if it keeps no text itself
+	Command     string   // column that stores nothing: an INSERT into it is an order to the index
 	View        bool
 	Invoker     bool // a view that reads with the rights of whoever uses it
 	Below       bool // a partition, or a table that inherits from another
@@ -71,7 +74,17 @@ type Catalog struct {
 	Enums  []Enum
 	// Aggregates has the names of all aggregate and window functions, in small letters.
 	Aggregates map[string]bool
+	Setup      Setup
 }
+
+// Setup is Go code that the generated package needs because of the schema.
+type Setup struct {
+	Code    string
+	Imports []string
+}
+
+// All returns all columns, the hidden ones too.
+func (t *Table) All() []Column { return slices.Concat(t.Columns, t.Hidden) }
 
 // Table returns the table with this name, or nil.
 func (c *Catalog) Table(name string) *Table {
@@ -89,6 +102,11 @@ func (c *Catalog) Column(table, column string) *Column {
 		for i := range t.Columns {
 			if t.Columns[i].Name == column {
 				return &t.Columns[i]
+			}
+		}
+		for i := range t.Hidden {
+			if t.Hidden[i].Name == column {
+				return &t.Hidden[i]
 			}
 		}
 	}
@@ -148,6 +166,15 @@ func FindIDs(c *Catalog, named map[string]string) (IDs, error) {
 			}
 			name, from = other, fk.Table
 		}
+		// A column of a full-text index has the values of the one it is about.
+		shows := func(col Column) bool { return col.Name == column }
+		if content := c.Table(t.Content); content != nil && slices.ContainsFunc(t.Columns, shows) {
+			other, err := find(content, column)
+			if err != nil {
+				return "", err
+			}
+			name = other
+		}
 		if name == "" && len(t.PrimaryKey) == 1 && t.PrimaryKey[0] == column && canBeID(c.Column(t.Name, column).Type) {
 			name = idName(t.Name, column)
 			if other := derived[name]; other != "" {
@@ -161,7 +188,7 @@ func FindIDs(c *Catalog, named map[string]string) (IDs, error) {
 		return name, nil
 	}
 	for i := range c.Tables {
-		for _, col := range c.Tables[i].Columns {
+		for _, col := range c.Tables[i].All() {
 			if _, err := find(&c.Tables[i], col.Name); err != nil {
 				return nil, err
 			}
@@ -174,7 +201,7 @@ func FindIDs(c *Catalog, named map[string]string) (IDs, error) {
 func sameType(c *Catalog, ids IDs) error {
 	first := map[string]Column{}
 	for _, t := range c.Tables {
-		for _, col := range t.Columns {
+		for _, col := range t.All() {
 			name := ids[Key(t.Name, col.Name)]
 			if name == "" {
 				continue
